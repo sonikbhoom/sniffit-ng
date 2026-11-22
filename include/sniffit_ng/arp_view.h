@@ -2,6 +2,7 @@
 #define SNIFFIT_NG_ARP_VIEW_H
 
 #include "sniffit_ng/arp_analysis.h"
+#include "sniffit_ng/arp_vendor.h"
 
 #define SN_ARP_VIEW_LINE 160U
 #define SN_ARP_VIEW_DETAIL_LINES 16U
@@ -45,14 +46,15 @@ size_t sn_arp_view_stats(const struct sn_arp_analysis *analysis,
                          char lines[][SN_ARP_VIEW_LINE], size_t max_lines);
 
 /* Pure text formatting for the ARP views; no curses dependency. Output is always terminated. */
-void sn_arp_view_header(char *output, size_t capacity);
+void sn_arp_view_header(char *output, size_t capacity, int columns);
 
 /* A leading '!' marks unsuppressed alerts and '~' alerts on baseline hosts. */
-void sn_arp_view_host_row(const struct sn_arp_host *host, char *output, size_t capacity);
+void sn_arp_view_host_row(const struct sn_arp_host *host, const struct sn_arp_vendor_db *vendors,
+                          char *output, size_t capacity, int columns);
 
 /* "HH:MM:SSZ who-has T tell S" or "HH:MM:SSZ S is-at MAC", in UTC; short enough for the panel. */
 void sn_arp_view_observation(const struct sn_arp_observation *observation,
-                             char *output, size_t capacity);
+                             const struct sn_arp_vendor_db *vendors, char *output, size_t capacity);
 
 /* Newest first; includes packets the host sent or was asked about. Returns the count. */
 size_t sn_arp_view_host_packets(const struct sn_arp_state *state, const uint8_t ip[4],

@@ -253,11 +253,28 @@ int main(void)
     struct winsize size = {.ws_row = 24, .ws_col = 100};
     char output[131072] = "";
     char pages[sizeof(KEY_PGDN) * 20U] = "";
+    char expected_vendor[128] = "";
     size_t length = 0U;
     int master_fd;
     int status;
     pid_t child;
     int pcap_fd;
+
+    {
+        FILE *vendor_file = fopen("/usr/share/arp-scan/ieee-oui.txt", "r");
+        const uint8_t mac[6] = {0x00U, 0x50U, 0xc2U, 0x7dU, 0x50U, 0x09U};
+
+        if (vendor_file != NULL) {
+            struct sn_arp_vendor_db *vendors = sn_arp_vendor_load(vendor_file);
+            const char *name = sn_arp_vendor_lookup(vendors, mac);
+
+            if (name != NULL) {
+                (void)snprintf(expected_vendor, sizeof(expected_vendor), "%s", name);
+            }
+            sn_arp_vendor_free(vendors);
+            assert(fclose(vendor_file) == 0);
+        }
+    }
 
     assert(sn_test_temp_template(pcap_path, sizeof(pcap_path), "a"));
     assert(sn_test_temp_template(home_path, sizeof(home_path), "arpwatch-home"));
@@ -277,9 +294,19 @@ int main(void)
     /* The oldest packet of the swept host is a reply, so "is-at" only shows when its
      * timeline is scrolled to the end. */
     make_arp(frame, 2U, 9U, 30U);
+    frame[22] = 0x00U;
+    frame[23] = 0x50U;
+    frame[24] = 0xc2U;
+    frame[25] = 0x7dU;
+    frame[26] = 0x50U;
     dump(dumper, frame, 999L);
     for (unsigned int target = 1U; target <= SWEEP_TARGETS; ++target) {
         make_arp(frame, 1U, 9U, (uint8_t)target);
+        frame[22] = 0x00U;
+        frame[23] = 0x50U;
+        frame[24] = 0xc2U;
+        frame[25] = 0x7dU;
+        frame[26] = 0x50U;
         dump(dumper, frame, 1000L);
     }
     make_arp(frame, 1U, 20U, 5U);
@@ -310,8 +337,27 @@ int main(void)
     screen_after(master_fd, NULL, output, sizeof(output), &length);
     assert(strstr(output, "HOST") != NULL && strstr(output, "alerting 1") != NULL);
     assert(strstr(output, "192.168.1.9") != NULL && strstr(output, "sweep") != NULL);
+        assert(strstr(output, "VENDOR") != NULL && strstr(output, "REQS") != NULL &&
+            strstr(output, "REPL") != NULL && strstr(output, "PEAK/M") != NULL &&
+            strstr(output, "SWPTGT") != NULL && strstr(output, "ALERTS") != NULL);
+        if (expected_vendor[0] != '\0') {
+            char displayed_vendor[9];
+
+            (void)snprintf(displayed_vendor, sizeof(displayed_vendor), "%.8s", expected_vendor);
+            assert(strstr(output, displayed_vendor) != NULL);
+        }
     assert(strstr(output, "n stats") != NULL);
     assert(strstr(output, "who-has") == NULL && strstr(output, "Packets: ARP") == NULL);
+
+        size.ws_col = 80;
+        assert(ioctl(master_fd, TIOCSWINSZ, &size) == 0);
+        screen_after(master_fd, NULL, output, sizeof(output), &length);
+        assert(strstr(output, "VENDOR") != NULL && strstr(output, "REQS") != NULL &&
+            strstr(output, "REPL") != NULL && strstr(output, "PEAK/M") != NULL &&
+            strstr(output, "SWPTGT") != NULL && strstr(output, "ALERTS") != NULL);
+        size.ws_col = 100;
+        assert(ioctl(master_fd, TIOCSWINSZ, &size) == 0);
+        screen_after(master_fd, NULL, output, sizeof(output), &length);
 
     /* Ordinary page navigation must not clear the terminal between screen updates. */
     screen_after_keys(master_fd, KEY_PGDN, output, sizeof(output), &length);
@@ -343,6 +389,24 @@ int main(void)
     screen_after(master_fd, pages, output, sizeof(output), &length);
     assert(strstr(output, "ARP host 192.168.1.9") != NULL);
     assert(strstr(output, "-121/121") != NULL && strstr(output, "is-at") != NULL);
+    if (expected_vendor[0] != '\0') {
+        char displayed_vendor[9];
+        const char *mac_position;
+        const char *vendor_position;
+
+        assert(strstr(output, "00:50:c2:7d:50:09") != NULL);
+        size.ws_col = 80;
+        assert(ioctl(master_fd, TIOCSWINSZ, &size) == 0);
+        screen_after(master_fd, NULL, output, sizeof(output), &length);
+        (void)snprintf(displayed_vendor, sizeof(displayed_vendor), "%.8s", expected_vendor);
+        mac_position = strstr(output, "00:50:c2:7d:50:09");
+        assert(mac_position != NULL);
+        vendor_position = strstr(mac_position, displayed_vendor);
+        assert(vendor_position != NULL && vendor_position - mac_position < 30);
+        size.ws_col = 100;
+        assert(ioctl(master_fd, TIOCSWINSZ, &size) == 0);
+        screen_after(master_fd, NULL, output, sizeof(output), &length);
+    }
 
     /* PgUp moves back a page: the oldest reply scrolls out of view. */
     screen_after(master_fd, KEY_PGUP, output, sizeof(output), &length);

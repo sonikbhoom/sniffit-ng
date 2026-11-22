@@ -171,6 +171,41 @@ static void test_flow_filter_direction_semantics(void)
     assert(!sn_ui_flow_matches(&flow, NULL));
 }
 
+static void test_service_profiles_select_expected_flows(void)
+{
+    struct sn_flow flow = {0};
+    struct sn_ui_flow_filter filter = {.service_profile = SN_UI_SERVICE_DNS};
+
+    flow.protocol = 17U;
+    flow.endpoints[0].port = 52341U;
+    flow.endpoints[1].port = 53U;
+    assert(sn_ui_flow_matches(&flow, &filter));
+
+    flow.endpoints[1].port = 5353U;
+    assert(sn_ui_flow_matches(&flow, &filter));
+    flow.protocol = 6U;
+    flow.endpoints[1].port = 5353U;
+    assert(!sn_ui_flow_matches(&flow, &filter));
+    flow.protocol = 17U;
+    flow.endpoints[1].port = 1900U;
+    assert(!sn_ui_flow_matches(&flow, &filter));
+
+    filter.service_profile = SN_UI_SERVICE_LAN;
+    assert(sn_ui_flow_matches(&flow, &filter));
+    filter.service_profile = SN_UI_SERVICE_ROUTING;
+    assert(!sn_ui_flow_matches(&flow, &filter));
+    flow.protocol = 6U;
+    flow.endpoints[1].port = 179U;
+    assert(sn_ui_flow_matches(&flow, &filter));
+
+    filter.service_profile = SN_UI_SERVICE_GENERAL;
+    flow.protocol = 99U;
+    flow.endpoints[1].port = 65000U;
+    assert(sn_ui_flow_matches(&flow, &filter));
+
+    assert(strcmp(sn_ui_service_profile_name(SN_UI_SERVICE_DNS), "DNS / mDNS") == 0);
+}
+
 static void test_configured_priority_flows_are_red_and_sorted_by_volume(void)
 {
     struct sn_flow ssh = {0};
@@ -242,6 +277,7 @@ static void test_detail_navigation_and_dismissal(void)
 
 int main(void)
 {
+    test_service_profiles_select_expected_flows();
     test_selection_scrolls_down_and_up();
     test_resize_clamps_window();
     test_empty_and_out_of_range_inputs();

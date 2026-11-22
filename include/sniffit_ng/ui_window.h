@@ -7,7 +7,15 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+enum sn_ui_service_profile {
+    SN_UI_SERVICE_GENERAL,
+    SN_UI_SERVICE_DNS,
+    SN_UI_SERVICE_LAN,
+    SN_UI_SERVICE_ROUTING
+};
+
 struct sn_ui_flow_filter {
+    enum sn_ui_service_profile service_profile;
     bool source_ip_enabled;
     bool destination_ip_enabled;
     bool source_port_enabled;
@@ -43,6 +51,7 @@ const char *sn_ui_port_service_name(uint8_t protocol, uint16_t port);
 bool sn_ui_resolve_service_name(uint8_t protocol, uint16_t port, char *name, size_t capacity);
 bool sn_ui_flow_matches(const struct sn_flow *flow,
                         const struct sn_ui_flow_filter *filter);
+const char *sn_ui_service_profile_name(enum sn_ui_service_profile profile);
 int sn_ui_detail_navigation_direction(int key, int up_key, int down_key);
 bool sn_ui_detail_should_dismiss(int key, int timeout_key, int resize_key);
 

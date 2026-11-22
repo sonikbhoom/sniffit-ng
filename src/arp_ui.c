@@ -14,11 +14,13 @@
 #define PANEL_MIN_TIMELINE_ROWS 3
 #define CTRL_L 12
 #define LIVE_INPUT_TIMEOUT_MS 50
+#define ARP_VENDOR_DATABASE "/usr/share/arp-scan/ieee-oui.txt"
 
 struct view {
     const struct sn_arp_analysis *analysis;
     const struct sn_arp_state *state;
     const struct sn_arp_view_totals *totals;
+    struct sn_arp_vendor_db *vendors;
     const struct sn_arp_host *hosts[SN_ARP_HOST_CAPACITY];
     size_t host_count;
     size_t selected;
@@ -106,7 +108,7 @@ static void draw_background(const struct view *view, const struct sn_arp_view_la
                    view->totals->source != NULL ? view->totals->source : "-",
                    view->totals->arp_packets, view->host_count, alerting);
     put_line(stdscr, 0, 0, COLS, text, A_BOLD);
-    sn_arp_view_header(text, sizeof(text));
+    sn_arp_view_header(text, sizeof(text), COLS);
     put_line(stdscr, 1, 0, COLS, text, A_NORMAL);
     (void)mvwhline(stdscr, 2, 0, ACS_HLINE, COLS);
 
@@ -118,7 +120,7 @@ static void draw_background(const struct view *view, const struct sn_arp_view_la
         if (view->first + row == view->selected) {
             attributes |= A_REVERSE;
         }
-        sn_arp_view_host_row(host, text, sizeof(text));
+        sn_arp_view_host_row(host, view->vendors, text, sizeof(text), COLS);
         put_line(stdscr, layout->first_row + (int)row, 0, COLS, text, attributes);
     }
     if (view->host_count == 0U) {
@@ -194,7 +196,7 @@ static void draw_panel(WINDOW *panel, struct view *view, const struct sn_arp_vie
     }
     for (size_t index = view->panel_scroll;
          index < packet_count && row <= last_row; ++index) {
-        sn_arp_view_observation(packets[index], text, sizeof(text));
+        sn_arp_view_observation(packets[index], view->vendors, text, sizeof(text));
         put_line(panel, row++, 2, width, text, A_NORMAL);
     }
     (void)sn_arp_alerts_text(host->alerts, text, sizeof(text));
@@ -366,6 +368,7 @@ static int run_view(const struct sn_arp_analysis *analysis, const struct sn_arp_
 {
     struct view view = {0};
     struct sn_arp_view_totals empty = {0};
+    FILE *vendor_file;
     int key;
 
     if (analysis == NULL || state == NULL) {
@@ -379,7 +382,13 @@ static int run_view(const struct sn_arp_analysis *analysis, const struct sn_arp_
     view.poll_context = poll_context;
     view.error_buffer = error_buffer;
     view.error_capacity = error_capacity;
+    vendor_file = fopen(ARP_VENDOR_DATABASE, "r");
+    if (vendor_file != NULL) {
+        view.vendors = sn_arp_vendor_load(vendor_file);
+        (void)fclose(vendor_file);
+    }
     if (initscr() == NULL) {
+        sn_arp_vendor_free(view.vendors);
         return 1;
     }
     (void)cbreak();
@@ -447,6 +456,7 @@ static int run_view(const struct sn_arp_analysis *analysis, const struct sn_arp_
         }
     }
     (void)endwin();
+    sn_arp_vendor_free(view.vendors);
     return view.live_failed ? 1 : 0;
 }
 
