@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "sniffit_ng/arp_view.h"
+#include "sniffit_ng/arp_vendor.h"
 
 #ifdef NDEBUG
 #undef NDEBUG
@@ -10,6 +11,60 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static void test_vendor_lookup(void)
+{
+    const uint8_t specific[6] = {0x00U, 0x50U, 0xc2U, 0x7dU, 0x50U, 0x01U};
+    const uint8_t general[6] = {0x00U, 0x50U, 0xc2U, 0x00U, 0x00U, 0x01U};
+    const uint8_t local[6] = {0x02U, 0x50U, 0xc2U, 0x7dU, 0x50U, 0x01U};
+    const uint8_t unknown[6] = {0x04U, 0x50U, 0xc2U, 0x7dU, 0x50U, 0x01U};
+    struct sn_arp_vendor_db *database;
+    struct sn_arp_host host = {.mac_count = 1U, .requests = 42U, .replies = 3U,
+                               .peak_requests_per_minute = 4U, .peak_sweep_targets = 5U};
+    struct sn_arp_observation reply = {.packet.operation = 2U};
+    char line[SN_ARP_VIEW_LINE];
+    FILE *fixture = tmpfile();
+
+    assert(fixture != NULL);
+    assert(fputs("# ignored\n00:50:c2\tGeneral\n0050C27D5\tSpecific\n"
+                 "0250C2\tLocal\ninvalid\tIgnored\n"
+                 "0050C27D5001\tExact\033name\n", fixture) >= 0);
+    rewind(fixture);
+    database = sn_arp_vendor_load(fixture);
+    assert(fclose(fixture) == 0);
+    assert(database != NULL);
+    assert(strcmp(sn_arp_vendor_lookup(database, specific), "Exact?name") == 0);
+    assert(strcmp(sn_arp_vendor_lookup(database, general), "General") == 0);
+    assert(sn_arp_vendor_lookup(database, local) == NULL);
+    assert(sn_arp_vendor_lookup(database, unknown) == NULL);
+    assert(sn_arp_vendor_lookup(NULL, specific) == NULL);
+    memcpy(host.last_mac, specific, sizeof(specific));
+    sn_arp_view_host_row(&host, database, line, sizeof(line), 80);
+    assert(strstr(line, "00:50:c2:7d:50:01 Exact?na") != NULL);
+    assert(strstr(line, "    42      3      4      5") != NULL);
+    memcpy(reply.packet.sender_mac, specific, sizeof(specific));
+    sn_arp_view_observation(&reply, database, line, sizeof(line));
+    assert(strstr(line, "00:50:c2:7d:50:01  Exact?name") != NULL);
+    memcpy(host.last_mac, local, sizeof(local));
+    sn_arp_view_host_row(&host, database, line, sizeof(line), 80);
+    assert(strstr(line, "Local") == NULL);
+    sn_arp_vendor_free(database);
+    fixture = tmpfile();
+    assert(fixture != NULL);
+    assert(fputs("0050C2\tGeneral\n0050C27D5\tSpecific\n", fixture) >= 0);
+    rewind(fixture);
+    database = sn_arp_vendor_load(fixture);
+    assert(fclose(fixture) == 0);
+    assert(database != NULL && strcmp(sn_arp_vendor_lookup(database, specific), "Specific") == 0);
+    sn_arp_vendor_free(database);
+    fixture = tmpfile();
+    assert(fixture != NULL);
+    database = sn_arp_vendor_load(fixture);
+    assert(fclose(fixture) == 0);
+    assert(database != NULL && sn_arp_vendor_lookup(database, specific) == NULL);
+    sn_arp_vendor_free(database);
+    assert(sn_arp_vendor_load(NULL) == NULL);
+}
 
 static struct sn_arp_observation make(uint8_t operation, const uint8_t sender[4],
                                       const uint8_t target[4], long seconds)
@@ -33,31 +88,33 @@ static void test_row_header_and_markers(void)
     char line[SN_ARP_VIEW_LINE];
     char tiny[8];
 
-    sn_arp_view_header(line, sizeof(line));
+    sn_arp_view_header(line, sizeof(line), 80);
         assert(strstr(line, "HOST IP") != NULL && strstr(line, "QUERIER MAC") != NULL &&
-            strstr(line, "REQUESTS") != NULL);
-    assert(strstr(line, "SWEEPTGT") != NULL && strstr(line, "ALERTS") != NULL);
+            strstr(line, "VENDOR") != NULL && strstr(line, "REQS") != NULL);
+        assert(strstr(line, "REPL") != NULL && strstr(line, "PEAK/M") != NULL &&
+            strstr(line, "SWPTGT") != NULL && strstr(line, "ALERTS") != NULL);
+    assert(strlen(line) == 80U);
 
         host.mac_count = 1U;
         host.last_mac[0] = 0x02U;
         host.last_mac[5] = 0x65U;
-    sn_arp_view_host_row(&host, line, sizeof(line));
+    sn_arp_view_host_row(&host, NULL, line, sizeof(line), 80);
         assert(strstr(line, "192.168.1.101") != NULL);
         assert(strstr(line, "02:00:00:00:00:65") != NULL);
         assert(strstr(line, "1234") != NULL && strstr(line, "talkative") == NULL);
     host.alerts = SN_ARP_ALERT_TALKATIVE | SN_ARP_ALERT_RANGE_POLLER;
-    sn_arp_view_host_row(&host, line, sizeof(line));
+    sn_arp_view_host_row(&host, NULL, line, sizeof(line), 80);
     assert(line[0] == '!' && strstr(line, "talkative,range-poller") != NULL);
     host.baseline = true;
-    sn_arp_view_host_row(&host, line, sizeof(line));
+    sn_arp_view_host_row(&host, NULL, line, sizeof(line), 80);
     assert(line[0] == '~');
 
-    sn_arp_view_host_row(&host, tiny, sizeof(tiny));
+    sn_arp_view_host_row(&host, NULL, tiny, sizeof(tiny), 80);
     assert(strlen(tiny) < sizeof(tiny));
-    sn_arp_view_host_row(NULL, line, sizeof(line));
+    sn_arp_view_host_row(NULL, NULL, line, sizeof(line), 80);
     assert(line[0] == '\0');
-    sn_arp_view_host_row(&host, NULL, 0U);
-    sn_arp_view_header(NULL, 0U);
+    sn_arp_view_host_row(&host, NULL, NULL, 0U, 80);
+    sn_arp_view_header(NULL, 0U, 80);
 }
 
 static void test_observation_text(void)
@@ -68,14 +125,14 @@ static void test_observation_text(void)
     struct sn_arp_observation reply = make(2U, target, sender, 3662L);
     char line[SN_ARP_VIEW_LINE];
 
-    sn_arp_view_observation(&request, line, sizeof(line));
+    sn_arp_view_observation(&request, NULL, line, sizeof(line));
     assert(strcmp(line, "01:01:01Z who-has 192.168.1.201 tell 192.168.1.101") == 0);
-    sn_arp_view_observation(&reply, line, sizeof(line));
+    sn_arp_view_observation(&reply, NULL, line, sizeof(line));
     assert(strcmp(line, "01:01:02Z 192.168.1.201 is-at 02:00:00:00:00:ab") == 0);
     request.timestamp.tv_sec = -1;
-    sn_arp_view_observation(&request, line, sizeof(line));
+    sn_arp_view_observation(&request, NULL, line, sizeof(line));
     assert(strncmp(line, "--:--:--Z", 9U) == 0);
-    sn_arp_view_observation(NULL, line, sizeof(line));
+    sn_arp_view_observation(NULL, NULL, line, sizeof(line));
     assert(line[0] == '\0');
 }
 
@@ -156,14 +213,14 @@ static void test_layout_matches_main_app_geometry(void)
 
     /* Detail panel: right 60% (starts at 2/5 of the width), full height. */
     assert(!layout.too_small && layout.first_row == 3 && layout.visible_rows == 19);
-    assert(layout.panel_x == 40 && layout.panel_width == 60);
+    assert(layout.panel_x == 32 && layout.panel_width == 68);
     layout = sn_arp_view_layout(24, 100, true);
     /* Statistics at the bottom: the host list shrinks and the block sits above the footer. */
     assert(layout.visible_rows == 9 && layout.stats_row == 13);
     assert(layout.first_row + layout.visible_rows <= layout.stats_row - 1);
     assert(layout.stats_row + (int)SN_ARP_VIEW_STATS_LINES <= 24 - 1);
     layout = sn_arp_view_layout(18, 80, false);
-    assert(!layout.too_small && layout.panel_x == 32 && layout.panel_width == 48);
+    assert(!layout.too_small && layout.panel_x == 12 && layout.panel_width == 68);
     assert(sn_arp_view_layout(17, 80, false).too_small);
     assert(sn_arp_view_layout(18, 79, false).too_small);
     layout = sn_arp_view_layout(18, 80, true);
@@ -213,6 +270,7 @@ static void test_scroll_clamping(void)
 
 int main(void)
 {
+    test_vendor_lookup();
     test_row_header_and_markers();
     test_observation_text();
     test_host_packets_newest_first();

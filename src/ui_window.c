@@ -217,10 +217,53 @@ static bool endpoint_matches(const struct sn_flow_endpoint *endpoint,
            (!port_enabled || endpoint->port == port);
 }
 
+const char *sn_ui_service_profile_name(enum sn_ui_service_profile profile)
+{
+    switch (profile) {
+    case SN_UI_SERVICE_GENERAL: return "general";
+    case SN_UI_SERVICE_DNS: return "DNS / mDNS";
+    case SN_UI_SERVICE_LAN: return "LAN IPv4";
+    case SN_UI_SERVICE_ROUTING: return "routing";
+    default: return "unknown";
+    }
+}
+
+static bool flow_has_port(const struct sn_flow *flow, uint16_t port)
+{
+    return flow->endpoints[0].port == port || flow->endpoints[1].port == port;
+}
+
+static bool matches_service_profile(const struct sn_flow *flow,
+                                   enum sn_ui_service_profile profile)
+{
+    switch (profile) {
+    case SN_UI_SERVICE_GENERAL:
+        return true;
+    case SN_UI_SERVICE_DNS:
+        return ((flow->protocol == 6U || flow->protocol == 17U) && flow_has_port(flow, 53U)) ||
+               (flow->protocol == 17U && flow_has_port(flow, 5353U));
+    case SN_UI_SERVICE_LAN:
+        return flow->protocol == 1U || flow->protocol == 2U || flow->protocol == 112U ||
+               (flow->protocol == 6U && flow_has_port(flow, 53U)) ||
+               (flow->protocol == 17U &&
+                (flow_has_port(flow, 53U) || flow_has_port(flow, 67U) ||
+                 flow_has_port(flow, 68U) || flow_has_port(flow, 123U) ||
+                 flow_has_port(flow, 1900U) || flow_has_port(flow, 5353U)));
+    case SN_UI_SERVICE_ROUTING:
+        return (flow->protocol == 6U && flow_has_port(flow, 179U)) ||
+               flow->protocol == 47U || flow->protocol == 89U;
+    default:
+        return false;
+    }
+}
+
 bool sn_ui_flow_matches(const struct sn_flow *flow,
                         const struct sn_ui_flow_filter *filter)
 {
     if (flow == NULL || filter == NULL) {
+        return false;
+    }
+    if (!matches_service_profile(flow, filter->service_profile)) {
         return false;
     }
     if (filter->protocol_enabled) {

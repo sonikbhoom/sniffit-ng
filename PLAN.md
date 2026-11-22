@@ -22,19 +22,26 @@ The source review found packet parsing that does not receive or check libpcap's 
 
 Move from one general-purpose executable toward focused service entry points that share the existing `sniffit-ng` libraries and safety controls. A focused binary is a profile over shared components, not a copied parser or a separately improvised capture implementation. Users may still use the general monitor when they need cross-protocol context.
 
+`arpwatch-ng-tui` is a deliberate companion tool, not a pending service profile or integration gap. It remains a low-level, receive-only observer for seeing which IPv4 peers are exchanging ARP claims and requests in real time or in a saved capture. Keep its bounded ARP analysis, host view, and logging focused on that link-layer job.
+
 ```mermaid
 flowchart TD
 	Operator["Home user or network professional"] --> Tools
 
-	subgraph Tools["Focused entry points, shared implementation"]
+	subgraph Tools["IPv4-focused entry points, shared implementation"]
 		General["sniffit-ng<br/>general flow monitor"]
-		DNS["sniffit-dns<br/>DNS over UDP/TCP"]
-		MDNS["sniffit-mdns<br/>DNS-SD discovery"]
-		LAN["sniffit-lan<br/>ARP, DHCP, SSDP, ICMP"]
+		DNS["sniffit-dns<br/>DNS, mDNS, DNS-SD"]
+		LAN["sniffit-lan<br/>IPv4 LAN services"]
 		Routing["sniffit-routing<br/>IGMP, OSPF, BGP, GRE"]
 	end
 
 	Tools --> Core
+
+	ARP["arpwatch-ng-tui<br/>ARP replay and live monitor"] --> ARPCore
+
+	subgraph ARPCore["ARP observer backend, reusing capture primitives"]
+		ARPReplay["Offline pcap or authorized live capture"] --> ARPState["Bounded ARP parser, analysis, and logging"] --> ARPUI["ARP TUI and host summaries"]
+	end
 
 	subgraph Core["Shared sniffit core"]
 		Capture["Authorized live capture or offline pcap"]
@@ -63,7 +70,7 @@ flowchart TD
 
 1. **Finish and characterize current summaries.** Keep the general monitor working while adding useful bounded summaries to supported protocol paths. Test valid, truncated, malformed, and unrecognized records from generated pcaps. Do not equate a port label with confirmed protocol identification.
 2. **Make disclosure policy explicit per data class.** Structured protocol fields should be available by default on authorized captures when they are bounded and useful. Keep full payload/packet hex, persistent payload logging, and collection of credentials or private content off by default and separately authorized. For mDNS/DNS-SD specifically, review the captured stable identifiers and TXT values; define a documented allowlist/redaction policy so useful service, model, and endpoint information can be retained without casually displaying every identifier.
-3. **Extract reusable service profiles.** Identify the stable entry-point needs (service filter, default view, config, help, output mode) and implement them as thin frontends over shared libraries. First candidate profiles are DNS/mDNS and a general LAN tools view. General and focused binaries must produce the same summaries for identical fixture packets and share the same bounds, permissions, and retention behavior.
+3. **Extract reusable service profiles.** Initial CMake frontends now build as `sniffit-dns`, `sniffit-lan`, and `sniffit-routing` over the same IPv4 capture/parser/flow/UI libraries. The DNS profile includes DNS over TCP/UDP and mDNS/DNS-SD over UDP/5353. Their profiles filter the displayed flows; they do not narrow capture or accounting. Current IPv6 mDNS is therefore not visible yet. `sniffit-lan` covers supported IPv4 LAN flows; ARP remains the separate low-level observer described above, not a feature this profile is expected to absorb. Next verify profile selection through each executable and installed package; then decide whether additional configuration/output differences justify profile-specific defaults.
 4. **Add protocol families by prerequisites.** Extend the current Ethernet/IPv4 path first. Add IPv6 parsing before DHCPv6/OSPFv3, and non-IP Ethernet dispatch before LACP/MPLS. Add bounded TCP reassembly only when a concrete packet-split protocol need justifies its memory, timeout, and test complexity.
 5. **Keep encrypted protocols useful without decryption.** Add only packet-visible SSH and TLS/HTTPS metadata such as banners, negotiation/version fields, and supported handshake metadata. Do not decrypt, recover secrets, or infer protected application content.
 6. **Package profiles as a coherent product.** Install a general tool plus focused entry points from one shared build, with per-profile defaults and optional common config. Verify packages and `--help` on clean target distributions; avoid maintaining duplicate binaries that drift in parser, privilege, or privacy behavior.

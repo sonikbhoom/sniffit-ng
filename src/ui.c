@@ -133,6 +133,9 @@ static void draw_filter_line(const struct sn_ui_flow_filter *filter)
             name = "DHCPv4";
         }
         (void)snprintf(protocol, sizeof(protocol), "%s", name);
+    } else if (filter->service_profile != SN_UI_SERVICE_GENERAL) {
+        (void)snprintf(protocol, sizeof(protocol), "%s profile",
+                       sn_ui_service_profile_name(filter->service_profile));
     } else if (filter->hidden_protocol_count > 0U && !filter->show_all_protocols) {
         size_t used = (size_t)snprintf(protocol, sizeof(protocol), "All (hiding");
         for (size_t index = 0U; index < filter->hidden_protocol_count &&
@@ -1451,6 +1454,7 @@ int sn_ui_run(struct sn_monitor *monitor,
               size_t priority_count,
               const uint8_t *hidden_protocols,
               size_t hidden_count,
+              enum sn_ui_service_profile service_profile,
               sn_ui_poll_callback poll_capture,
               void *poll_context)
 {
@@ -1465,6 +1469,7 @@ int sn_ui_run(struct sn_monitor *monitor,
     bool colors_enabled;
     int key;
 
+    filter.service_profile = service_profile;
     if (monitor == NULL || initscr() == NULL) {
         return 1;
     }

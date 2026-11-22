@@ -116,7 +116,7 @@ target_compile_definitions(sniffit_pcap_writer PRIVATE _DEFAULT_SOURCE)
 
 add_library(sniffit_arp STATIC
     src/arp_state.c src/arp_log.c src/arp_rotation.c src/arp_config.c src/arp_replay.c src/arp_analysis.c
-    src/arp_view.c
+    src/arp_view.c src/arp_vendor.c
 )
 target_include_directories(sniffit_arp PUBLIC include)
 target_link_libraries(sniffit_arp PUBLIC sniffit_decode sniffit_capture sniffit_pcap_writer)
@@ -156,12 +156,24 @@ target_include_directories(sniffit_ui PUBLIC include)
 target_sources(sniffit_ui PRIVATE src/ui_window.c src/icmp_payload_view.c)
 target_link_libraries(sniffit_ui PUBLIC sniffit_monitor sniffit_config PkgConfig::NCURSESW)
 
-add_executable(sniffit-ng src/main.c)
-target_compile_definitions(sniffit-ng PRIVATE SNIFFIT_NG_VERSION="${PROJECT_VERSION}")
-target_link_libraries(sniffit-ng PRIVATE
+set(SNIFFIT_NG_FRONTEND_LIBRARIES
     sniffit_ui sniffit_payload_log sniffit_priority_log sniffit_pcap_writer sniffit_privilege
     sniffit_network_info sniffit_config sniffit_inspect
 )
+
+function(add_sniffit_ng_frontend target profile)
+    add_executable(${target} src/main.c)
+    target_compile_definitions(${target} PRIVATE
+        SNIFFIT_NG_VERSION="${PROJECT_VERSION}"
+        SNIFFIT_NG_SERVICE_PROFILE=${profile}
+    )
+    target_link_libraries(${target} PRIVATE ${SNIFFIT_NG_FRONTEND_LIBRARIES})
+endfunction()
+
+add_sniffit_ng_frontend(sniffit-ng SN_UI_SERVICE_GENERAL)
+add_sniffit_ng_frontend(sniffit-dns SN_UI_SERVICE_DNS)
+add_sniffit_ng_frontend(sniffit-lan SN_UI_SERVICE_LAN)
+add_sniffit_ng_frontend(sniffit-routing SN_UI_SERVICE_ROUTING)
 
 add_executable(arpwatch-ng-tui src/arp_main.c)
 target_link_libraries(arpwatch-ng-tui PRIVATE
@@ -169,14 +181,19 @@ target_link_libraries(arpwatch-ng-tui PRIVATE
 )
 
 # Both applications are part of the default build; this target names them explicitly.
-add_custom_target(apps DEPENDS sniffit-ng arpwatch-ng-tui)
+add_custom_target(apps DEPENDS
+    sniffit-ng sniffit-dns sniffit-lan sniffit-routing arpwatch-ng-tui
+)
 
-install(TARGETS sniffit-ng arpwatch-ng-tui
+install(TARGETS sniffit-ng sniffit-dns sniffit-lan sniffit-routing arpwatch-ng-tui
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 install(PROGRAMS scripts/sniffit-ng-scanmap.py
     DESTINATION ${CMAKE_INSTALL_BINDIR}
     RENAME sniffit-ng-scanmap
+)
+install(FILES scripts/scanmap-report.html scripts/scanmap-world.geojson
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/sniffit-ng
 )
 install(FILES README.md LICENSE
     DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/sniffit-ng
@@ -192,9 +209,6 @@ install(FILES arpwatch-ng.conf.example
     DESTINATION ${CMAKE_INSTALL_DATADIR}/arpwatch-ng
 )
 
-install(FILES scripts/scanmap-report.html scripts/scanmap-world.geojson
-    DESTINATION ${CMAKE_INSTALL_DATADIR}/sniffit-ng
-)
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(sniffit_packet PRIVATE
         -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
@@ -499,7 +513,7 @@ if(BUILD_TESTING AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang" AND SNIFFIT_NG_ENABLE_SANITIZERS)
-    foreach(target sniffit_packet sniffit_decoder_modes sniffit_decode sniffit_flow sniffit_capture sniffit_pcap_writer sniffit_arp sniffit_arp_ui sniffit_monitor sniffit_payload_log sniffit_priority_log sniffit_privilege sniffit_network_info sniffit_config sniffit_ui sniffit-ng arpwatch-ng-tui test_priority_log test_ui_window test_ui_pty test_config test_network_info test_icmp_payload_view test_pcap_writer test_arp_capture_filter test_arp_ui_pty)
+    foreach(target sniffit_packet sniffit_decoder_modes sniffit_decode sniffit_flow sniffit_capture sniffit_pcap_writer sniffit_arp sniffit_arp_ui sniffit_monitor sniffit_payload_log sniffit_priority_log sniffit_privilege sniffit_network_info sniffit_config sniffit_ui sniffit-ng sniffit-dns sniffit-lan sniffit-routing arpwatch-ng-tui test_priority_log test_ui_window test_ui_pty test_config test_network_info test_icmp_payload_view test_pcap_writer test_arp_capture_filter test_arp_ui_pty)
         target_compile_options(${target} PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
         target_link_options(${target} PUBLIC -fsanitize=address,undefined)
     endforeach()
@@ -509,7 +523,7 @@ set(CPACK_PACKAGE_NAME "sniffit-ng")
 set(CPACK_PACKAGE_VENDOR "Sniffit NG contributors")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Defensive network protocol monitor")
 set(CPACK_PACKAGE_DESCRIPTION
-    "Sniffit NG is a privilege-reduced network monitor with bounded Ethernet/SLL IPv4 parsing and a curses flow viewer. The package also provides arpwatch-ng-tui, an ARP replay and live monitoring tool with logging.")
+    "Sniffit NG provides a general flow monitor and shared-core DNS, mDNS, LAN IPv4, and routing profiles, plus the separate arpwatch-ng-tui ARP monitor.")
 set(CPACK_PACKAGE_LICENSE "Apache-2.0")
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
 set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})

@@ -16,6 +16,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#ifndef SNIFFIT_NG_SERVICE_PROFILE
+#define SNIFFIT_NG_SERVICE_PROFILE SN_UI_SERVICE_GENERAL
+#endif
+
 #define SN_CONFIG_PATH_CAPACITY 4096U
 
 static void print_usage(FILE *stream, const char *program)
@@ -339,6 +343,7 @@ static int replay_pcap(const char *path,
                        payload_inspection_enabled,
                        priority_ports, priority_count,
                        hidden_protocols, hidden_count,
+                       SNIFFIT_NG_SERVICE_PROFILE,
                        NULL, NULL);
     sn_monitor_destroy(&monitor);
     return status;
@@ -471,6 +476,7 @@ static int run_live_capture(const char *device,
                           payload_inspection_enabled,
                           priority_ports, priority_count,
                           hidden_protocols, hidden_count,
+                          SNIFFIT_NG_SERVICE_PROFILE,
                           poll_live_capture, &live);
 
     sn_monitor_destroy(&monitor);

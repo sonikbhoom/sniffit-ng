@@ -369,6 +369,7 @@ int main(void)
                        priority_ports,
                        sizeof(priority_ports) / sizeof(priority_ports[0]),
                        NULL, 0U,
+                       SN_UI_SERVICE_GENERAL,
                        inject_new_flow, &poll_context);
         sn_monitor_destroy(&monitor);
         _exit(result);
