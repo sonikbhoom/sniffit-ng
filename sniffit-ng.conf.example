@@ -1,4 +1,10 @@
 # Sniffit NG runtime options.
+# Startup checklist duration in milliseconds (0-60000, default 4000).
+# Zero suppresses the checklist unless startup_wait_for_space is true.
+startup_delay_ms = 4000
+# Wait for Space instead of using the timed delay.
+startup_wait_for_space = false
+
 # Payload inspection is disabled unless explicitly enabled.
 inspect_payloads = false
 

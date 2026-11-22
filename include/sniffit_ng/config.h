@@ -26,6 +26,8 @@ struct sn_ui_priority_port {
     "## User acknowledges mDNS hex display can expose private device and service names."
 
 struct sn_app_config {
+    unsigned int startup_delay_ms;
+    bool startup_wait_for_space;
     bool inspect_payloads;
     bool payload_display_acknowledged;
     bool full_decode;
