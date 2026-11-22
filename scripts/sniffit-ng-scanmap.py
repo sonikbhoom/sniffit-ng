@@ -14,6 +14,7 @@ unauthenticated claims, not proof of who is scanning you.
 import argparse
 import ipaddress
 import json
+import math
 import os
 import sys
 import tempfile
@@ -61,7 +62,8 @@ def expand_logs(paths, include_rotated=True):
 def parse_log(paths):
     """Aggregate log lines per source address. Returns (sources, stats)."""
     sources = {}
-    stats = {"lines": 0, "records": 0, "malformed": 0}
+    stats = {"lines": 0, "records": 0, "malformed": 0,
+             "metadata_records": 0, "sessions": {}}
     for path in paths:
         with open(path, "r", encoding="utf-8", errors="replace") as stream:
             for line in stream:
@@ -69,6 +71,22 @@ def parse_log(paths):
                 if not line:
                     continue
                 stats["lines"] += 1
+                session_record = _parse_session_record(line)
+                if session_record is not None:
+                    session = stats["sessions"].setdefault(session_record["session"], {})
+                    if session_record["type"] == "session_start":
+                        session.update({"started_unix": session_record["started_unix"],
+                                        "source": session_record["source"],
+                                        "start_observed": True})
+                    else:
+                        session.update({"ended_unix": session_record["ended_unix"],
+                                        "elapsed_ms": session_record["elapsed_ms"],
+                                        "end_observed": True})
+                        if "started_unix" in session_record:
+                            session.setdefault("started_unix", session_record["started_unix"])
+                            session.setdefault("source", session_record["source"])
+                    stats["metadata_records"] += 1
+                    continue
                 record = _parse_record(line)
                 if record is None:
                     stats["malformed"] += 1
@@ -76,7 +94,8 @@ def parse_log(paths):
                 stats["records"] += 1
                 entry = sources.setdefault(record["src"], {
                     "packets": 0, "syn_packets": 0, "ports": {},
-                    "first_seen": record["ts"], "last_seen": record["ts"],
+                    "first_seen": record["ts"], "last_seen": record["ts"], "days": {},
+                    "sessions": {}, "unknown_session_packets": 0,
                 })
                 entry["packets"] += 1
                 if "S" in record["flags"] and "A" not in record["flags"]:
@@ -85,7 +104,56 @@ def parse_log(paths):
                 entry["ports"][key] = entry["ports"].get(key, 0) + 1
                 entry["first_seen"] = min(entry["first_seen"], record["ts"])
                 entry["last_seen"] = max(entry["last_seen"], record["ts"])
+                day = entry["days"].setdefault(record["ts"][:10],
+                                              {"packets": 0, "ports": {}, "sessions": {},
+                                               "unknown_session_packets": 0})
+                day["packets"] += 1
+                day["ports"][key] = day["ports"].get(key, 0) + 1
+                session_id = record.get("session")
+                if session_id is None:
+                    entry["unknown_session_packets"] += 1
+                    day["unknown_session_packets"] += 1
+                else:
+                    entry["sessions"][session_id] = entry["sessions"].get(session_id, 0) + 1
+                    day["sessions"][session_id] = day["sessions"].get(session_id, 0) + 1
+                    session = stats["sessions"].setdefault(session_id, {})
+                    if "session_started_unix" in record:
+                        session.setdefault("started_unix", record["session_started_unix"])
+                        session.setdefault("source", record["session_source"])
     return sources, stats
+
+
+def _session_id_valid(value):
+    return (isinstance(value, str) and len(value) == 32 and
+            all(character in "0123456789abcdef" for character in value))
+
+
+def _parse_session_record(line):
+    try:
+        data = json.loads(line)
+        kind = data["type"]
+        session_id = data["session"]
+        if not _session_id_valid(session_id):
+            return None
+        if kind == "session_start":
+            started = data["started_unix"]
+            source = data["source"]
+            if type(started) is not int or started < 0 or source not in ("live", "replay"):
+                return None
+        elif kind == "session_end":
+            ended = data["ended_unix"]
+            elapsed = data["elapsed_ms"]
+            if type(ended) is not int or ended < 0 or type(elapsed) is not int or elapsed < 0:
+                return None
+            if ("started_unix" in data and
+                    (type(data["started_unix"]) is not int or data["started_unix"] < 0 or
+                     data.get("source") not in ("live", "replay"))):
+                return None
+        else:
+            return None
+        return data
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def _parse_record(line):
@@ -101,11 +169,21 @@ def _parse_record(line):
         return None
     if proto not in ("tcp", "udp") or not 0 < dport < 65536 or not isinstance(flags, str):
         return None
-    return {"ts": ts, "src": src, "proto": proto, "dport": dport, "flags": flags}
+    record = {"ts": ts, "src": src, "proto": proto, "dport": dport, "flags": flags}
+    if "session" in data:
+        session_id = data["session"]
+        started = data.get("session_started_unix")
+        source = data.get("session_source")
+        if (not _session_id_valid(session_id) or type(started) is not int or started < 0 or
+                source not in ("live", "replay")):
+            return None
+        record.update({"session": session_id, "session_started_unix": started,
+                       "session_source": source})
+    return record
 
 
 def classify(entry, sustained_packets):
-    return "sustained" if entry["packets"] >= sustained_packets else "probe"
+    return "high-count" if entry["packets"] >= sustained_packets else "low-count"
 
 
 def is_lookup_candidate(address):
@@ -303,6 +381,9 @@ def build_geojson(sources, enrichment, sustained_packets, stats):
             "ports": dict(sorted(entry["ports"].items())),
             "first_seen": entry["first_seen"],
             "last_seen": entry["last_seen"],
+            "days": entry["days"],
+            "sessions": entry["sessions"],
+            "unknown_session_packets": entry["unknown_session_packets"],
         }
         details = enrichment.get(address, {})
         geo = details.get("ipwhois")
@@ -311,8 +392,10 @@ def build_geojson(sources, enrichment, sustained_packets, stats):
                 properties[key] = geo.get(key)
         if "rdap" in details:
             properties["rdap"] = details["rdap"]
-        if (geo and isinstance(geo.get("latitude"), (int, float))
-                and isinstance(geo.get("longitude"), (int, float))):
+        if (geo and type(geo.get("latitude")) in (int, float)
+            and type(geo.get("longitude")) in (int, float)
+            and math.isfinite(geo["latitude"]) and -90 <= geo["latitude"] <= 90
+            and math.isfinite(geo["longitude"]) and -180 <= geo["longitude"] <= 180):
             features.append({
                 "type": "Feature",
                 "geometry": {"type": "Point",
@@ -330,8 +413,10 @@ def build_geojson(sources, enrichment, sustained_packets, stats):
             "located": len(features),
             "records": stats["records"],
             "malformed_lines": stats["malformed"],
+            "metadata_records": stats["metadata_records"],
             "notice": NOTICE,
         },
+        "sessions": stats["sessions"],
     }
 
 
@@ -344,12 +429,64 @@ def write_text_atomic(path, text):
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             stream.write(text)
-        os.chmod(temporary, 0o644)
+        os.chmod(temporary, 0o600)
         os.replace(temporary, path)
     except BaseException:
         if os.path.exists(temporary):
             os.unlink(temporary)
         raise
+
+
+def build_daily_mermaid(sources, day):
+    lines = ["flowchart LR", '    title["Observations for %s UTC"]' % day]
+    for address in sorted(sources, key=lambda value: int(ipaddress.IPv4Address(value))):
+        entry = sources[address]
+        if day not in entry["days"]:
+            continue
+        source_id = "ip_" + address.replace(".", "_")
+        lines.append('    %s["%s (claimed source IP)"]' % (source_id, address))
+        for observed_day, details in sorted(entry["days"].items()):
+            day_id = source_id + "_day_" + observed_day.replace("-", "")
+            lines.append('    %s --> %s["%s UTC: %d packets"]' %
+                         (source_id, day_id, observed_day, details["packets"]))
+            for session_id, count in sorted(details["sessions"].items()):
+                lines.append('    %s --> session_%s["session %s"]' %
+                             (day_id, session_id, session_id))
+                lines[-1] = lines[-1].replace(" --> ", " -- %d packets --> " % count, 1)
+            if details["unknown_session_packets"]:
+                unknown_id = day_id + "_unknown"
+                lines.append('    %s --> %s["unknown session: %d packets"]' %
+                             (day_id, unknown_id, details["unknown_session_packets"]))
+    return "\n".join(lines) + "\n"
+
+
+def write_daily_mermaid(directory, sources):
+    days = sorted({day for entry in sources.values() for day in entry["days"]})
+    for day in days:
+        path = os.path.join(directory, "scanmap-%s.mmd" % day)
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(build_daily_mermaid(sources, day))
+    return days
+
+
+def report_asset(name):
+    directory = os.path.dirname(os.path.abspath(__file__))
+    for path in (os.path.join(directory, name),
+                 os.path.join(directory, "..", "share", "sniffit-ng", name)):
+        if os.path.isfile(path):
+            return path
+    raise OSError("offline report asset not found: " + name)
+
+
+def build_html_report(collection):
+    with open(report_asset("scanmap-report.html"), encoding="utf-8") as stream:
+        template = stream.read()
+    with open(report_asset("scanmap-world.geojson"), encoding="utf-8") as stream:
+        world = json.load(stream)
+    encoded = lambda value: json.dumps(value, ensure_ascii=True).replace("<", "\\u003c")
+    return template.replace("__SCANMAP_WORLD__", encoded(world)).replace(
+        "__SCANMAP_DATA__", encoded(collection))
 
 
 def print_summary(collection, out):
@@ -360,7 +497,7 @@ def print_summary(collection, out):
     rows = [f["properties"] for f in collection["features"]] + collection["unlocated"]
     rows.sort(key=lambda row: (-row["packets"], row["ip"]))
     for row in rows[:20]:
-        print("  %-15s %-9s %6d pkts  %s  %s" % (
+        print("  %-15s %-10s %6d pkts  %s  %s" % (
             row["ip"], row["classification"], row["packets"],
             ",".join(row["ports"]), row.get("org") or row.get("isp") or ""), file=out)
     print(NOTICE, file=out)
@@ -394,6 +531,10 @@ def parse_args(argv):
                         help="read only the files named, not their rotated siblings")
     parser.add_argument("-o", "--output", default="scanmap.geojson",
                         help="GeoJSON output path, or - for stdout (default: %(default)s)")
+    parser.add_argument("--mermaid-dir", default=None, metavar="DIR",
+                        help="write one private Mermaid diagram per UTC day to existing DIR")
+    parser.add_argument("--html", default=None, metavar="FILE",
+                        help="write a private self-contained offline HTML report")
     parser.add_argument("--lookup", choices=("none", "rdap", "ipwhois", "all"),
                         default="none", help="third-party lookups (default: none, offline)")
     parser.add_argument("--yes", action="store_true",
@@ -406,9 +547,9 @@ def parse_args(argv):
     parser.add_argument("--min-interval", type=float, default=1.0,
                         help="seconds between requests (default: %(default)s)")
     parser.add_argument("--timeout", type=float, default=10.0)
-    parser.add_argument("--sustained-packets", type=int, default=20,
-                        help="packets from one source that mark it sustained rather "
-                             "than a probe (default: %(default)s)")
+    parser.add_argument("--count-threshold", "--sustained-packets", dest="sustained_packets",
+                        type=int, default=20,
+                        help="packet threshold for the high-count label (default: %(default)s)")
     return parser.parse_args(argv)
 
 
@@ -417,8 +558,22 @@ def main(argv=None, fetch=http_get_json, stdin=None, stderr=None,
     args = parse_args(sys.argv[1:] if argv is None else argv)
     stdin = stdin or sys.stdin
     stderr = stderr or sys.stderr
+    if args.output == "-" and args.html == "-":
+        print("error: GeoJSON and HTML cannot both be written to stdout", file=stderr)
+        return 1
     try:
-        sources, stats = parse_log(expand_logs(args.logs, not args.no_rotated))
+        log_paths = expand_logs(args.logs, not args.no_rotated)
+        protected = {os.path.realpath(path) for path in log_paths}
+        cache_path = (args.cache or default_cache_path()) if args.lookup != "none" else args.cache
+        outputs = [path for path in (args.output, args.html, cache_path)
+                   if path is not None and path != "-"]
+        canonical_outputs = [os.path.realpath(path) for path in outputs]
+        if (any(path in protected for path in canonical_outputs) or
+                len(canonical_outputs) != len(set(canonical_outputs))):
+            print("error: output and cache paths must differ from each other and input logs",
+                  file=stderr)
+            return 1
+        sources, stats = parse_log(log_paths)
     except OSError as error:
         print("error: %s" % error, file=stderr)
         return 1
@@ -432,8 +587,7 @@ def main(argv=None, fetch=http_get_json, stdin=None, stderr=None,
                                                  args.max_lookups),
                                   args.yes, stdin, stderr):
                 return 2
-            cache = Cache(args.cache or default_cache_path(),
-                          args.cache_ttl_days * 86400.0)
+            cache = Cache(cache_path, args.cache_ttl_days * 86400.0)
             enricher = Enricher(providers, cache, fetch, args.max_lookups,
                                 args.min_interval, args.timeout, clock, sleep,
                                 lambda message: print(message, file=stderr))
@@ -445,7 +599,15 @@ def main(argv=None, fetch=http_get_json, stdin=None, stderr=None,
                 print("warning: could not save cache: %s" % error, file=stderr)
 
     collection = build_geojson(sources, enrichment, args.sustained_packets, stats)
-    write_text_atomic(args.output, json.dumps(collection, indent=2) + "\n")
+    try:
+        write_text_atomic(args.output, json.dumps(collection, indent=2) + "\n")
+        if args.html is not None:
+            write_text_atomic(args.html, build_html_report(collection))
+        if args.mermaid_dir is not None:
+            write_daily_mermaid(args.mermaid_dir, sources)
+    except OSError as error:
+        print("error writing output: %s" % error, file=stderr)
+        return 1
     print_summary(collection, stderr)
     return 0
 
