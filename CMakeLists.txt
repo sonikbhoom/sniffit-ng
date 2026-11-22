@@ -151,7 +151,7 @@ add_library(sniffit_config STATIC src/config.c)
 target_include_directories(sniffit_config PUBLIC include)
 target_link_libraries(sniffit_config PUBLIC sniffit_decoder_modes)
 
-add_library(sniffit_ui STATIC src/ui.c)
+add_library(sniffit_ui STATIC src/ui.c src/ui_startup.c)
 target_include_directories(sniffit_ui PUBLIC include)
 target_sources(sniffit_ui PRIVATE src/ui_window.c src/icmp_payload_view.c)
 target_link_libraries(sniffit_ui PUBLIC sniffit_monitor sniffit_config PkgConfig::NCURSESW)
@@ -464,6 +464,13 @@ if(BUILD_TESTING)
         find_library(UTIL_LIBRARY util)
         add_executable(test_ui_pty tests/test_ui_pty.c)
         target_link_libraries(test_ui_pty PRIVATE sniffit_ui ${UTIL_LIBRARY})
+        target_compile_definitions(test_ui_pty PRIVATE
+            GENERAL_CLI_PATH="$<TARGET_FILE:sniffit-ng>"
+            DNS_CLI_PATH="$<TARGET_FILE:sniffit-dns>"
+            LAN_CLI_PATH="$<TARGET_FILE:sniffit-lan>"
+            ROUTING_CLI_PATH="$<TARGET_FILE:sniffit-routing>"
+        )
+        add_dependencies(test_ui_pty sniffit-ng sniffit-dns sniffit-lan sniffit-routing)
         if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
             target_compile_options(test_ui_pty PRIVATE
                 -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes

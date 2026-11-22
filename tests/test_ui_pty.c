@@ -1,4 +1,6 @@
 #include "sniffit_ng/ui.h"
+#include "sniffit_ng/ui_startup.h"
+#include "test_temp.h"
 
 #ifdef NDEBUG
 #undef NDEBUG
@@ -6,13 +8,17 @@
 #include <assert.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pcap/pcap.h>
 #include <pty.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 static void write_be16(uint8_t *bytes, uint16_t value)
@@ -315,6 +321,247 @@ static size_t count_occurrences(const char *text, const char *needle)
     return count;
 }
 
+static void test_startup_screen(const char *terminal, unsigned short columns,
+                                unsigned short rows, bool manual, unsigned int delay_ms,
+                                const char *enabled_color, const char *disabled_color)
+{
+    struct winsize size = {.ws_row = rows, .ws_col = columns};
+    char output[16384] = {0};
+    size_t output_length = 0U;
+    int master_fd;
+    int status;
+    pid_t child = forkpty(&master_fd, NULL, NULL, &size);
+
+    assert(child >= 0);
+    if (child == 0) {
+        const struct sn_ui_startup_options options = {
+            .program = "/example/sniffit-dns",
+            .delay_ms = delay_ms,
+            .wait_for_space = manual,
+            .payload_inspection = true,
+            .tainted_extensions = true,
+        };
+        struct timespec started;
+        struct timespec ended;
+
+        (void)setenv("TERM", terminal, 1);
+        assert(clock_gettime(CLOCK_MONOTONIC, &started) == 0);
+        assert(sn_ui_startup_show(&options) == SN_UI_STARTUP_READY);
+        assert(clock_gettime(CLOCK_MONOTONIC, &ended) == 0);
+        if (!manual) {
+            int64_t elapsed_ms = ((int64_t)ended.tv_sec - started.tv_sec) * 1000 +
+                ((int64_t)ended.tv_nsec - started.tv_nsec) / 1000000;
+
+            assert(elapsed_ms >= (int64_t)delay_ms - 10);
+        }
+        (void)printf("STARTUP_COMPLETE\n");
+        (void)fflush(stdout);
+        _exit(0);
+    }
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      manual ? "Press Space to begin" : "Space starts now", 2000));
+    assert(strstr(output, "sniffit-dns startup") != NULL);
+    if (strstr(output, "Payload inspection") == NULL || strstr(output, "enabled") == NULL) {
+        (void)fprintf(stderr, "startup output for %s:\n%s\n", terminal, output);
+    }
+    assert(strstr(output, "Payload inspection") != NULL && strstr(output, "enabled") != NULL);
+    assert(strstr(output, "Telnet packet hex") != NULL && strstr(output, "disabled") != NULL);
+    assert(strstr(output, "not sandboxed") != NULL);
+    if (enabled_color != NULL) {
+        assert(strstr(output, enabled_color) != NULL && strstr(output, disabled_color) != NULL);
+    } else {
+        assert(strstr(output, "\033[3") == NULL);
+    }
+    if (manual) {
+        output[0] = '\0';
+        output_length = 0U;
+        assert(write(master_fd, "x", 1U) == 1);
+        assert(read_until(master_fd, output, sizeof(output), &output_length, "/", 1000));
+        assert(waitpid(child, &status, WNOHANG) == 0);
+        assert(write(master_fd, " ", 1U) == 1);
+    } else {
+        assert(read_until(master_fd, output, sizeof(output), &output_length, "/", 1000));
+    }
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "STARTUP_COMPLETE", 2000));
+    assert(waitpid(child, &status, 0) == child);
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    assert(close(master_fd) == 0);
+}
+
+static void test_startup_suppressed(void)
+{
+    const struct sn_ui_startup_options options = {.delay_ms = 0U};
+
+    assert(sn_ui_startup_show(&options) == SN_UI_STARTUP_SKIPPED);
+    assert(sn_ui_startup_show(NULL) == SN_UI_STARTUP_SKIPPED);
+}
+
+static void test_startup_space_skips_delay(void)
+{
+    struct winsize size = {.ws_row = 18U, .ws_col = 80U};
+    char output[16384] = {0};
+    size_t output_length = 0U;
+    int master_fd;
+    int status;
+    pid_t child = forkpty(&master_fd, NULL, NULL, &size);
+
+    assert(child >= 0);
+    if (child == 0) {
+        const struct sn_ui_startup_options options = {
+            .program = "sniffit-ng", .delay_ms = 5000U
+        };
+
+        (void)setenv("TERM", "xterm-256color", 1);
+        assert(sn_ui_startup_show(&options) == SN_UI_STARTUP_READY);
+        (void)printf("STARTUP_COMPLETE\n");
+        (void)fflush(stdout);
+        _exit(0);
+    }
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "Space starts now", 2000));
+    assert(write(master_fd, " ", 1U) == 1);
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "STARTUP_COMPLETE", 2000));
+    assert(waitpid(child, &status, 0) == child);
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    assert(close(master_fd) == 0);
+}
+
+static void test_startup_interrupt(int signal_number)
+{
+    struct winsize size = {.ws_row = 18U, .ws_col = 80U};
+    char output[16384] = {0};
+    size_t output_length = 0U;
+    struct termios attributes;
+    int master_fd;
+    int status;
+    pid_t child = forkpty(&master_fd, NULL, NULL, &size);
+
+    assert(child >= 0);
+    if (child == 0) {
+        const struct sn_ui_startup_options options = {
+            .program = "sniffit-ng", .wait_for_space = true
+        };
+
+        (void)setenv("TERM", "xterm-256color", 1);
+        (void)sn_ui_startup_show(&options);
+        _exit(0);
+    }
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "Press Space to begin", 2000));
+    assert(kill(child, signal_number) == 0);
+    assert(waitpid(child, &status, 0) == child);
+    assert(tcgetattr(master_fd, &attributes) == 0);
+    assert((attributes.c_lflag & (ICANON | ECHO)) == (ICANON | ECHO));
+    assert(close(master_fd) == 0);
+}
+
+static void close_startup_input(int signal_number)
+{
+    (void)signal_number;
+    (void)close(STDIN_FILENO);
+}
+
+static void test_startup_input_failure(void)
+{
+    struct winsize size = {.ws_row = 18U, .ws_col = 80U};
+    char output[16384] = {0};
+    size_t output_length = 0U;
+    int master_fd;
+    int status;
+    pid_t child = forkpty(&master_fd, NULL, NULL, &size);
+
+    assert(child >= 0);
+    if (child == 0) {
+        const struct sn_ui_startup_options options = {
+            .program = "sniffit-ng", .wait_for_space = true
+        };
+        struct sigaction action = {0};
+
+        (void)setenv("TERM", "xterm-256color", 1);
+        action.sa_handler = close_startup_input;
+        assert(sigemptyset(&action.sa_mask) == 0);
+        assert(sigaction(SIGUSR1, &action, NULL) == 0);
+        assert(sn_ui_startup_show(&options) == SN_UI_STARTUP_FAILED);
+        (void)printf("STARTUP_INPUT_FAILED\n");
+        (void)fflush(stdout);
+        _exit(0);
+    }
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "Press Space to begin", 2000));
+    assert(kill(child, SIGUSR1) == 0);
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "STARTUP_INPUT_FAILED", 2000));
+    assert(waitpid(child, &status, 0) == child);
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    assert(close(master_fd) == 0);
+}
+
+static void test_frontend_cli_startup(const char *binary, const char *heading, bool suppressed)
+{
+    struct winsize size = {.ws_row = 24U, .ws_col = 100U};
+    char config_path[4096];
+    char pcap_path[4096];
+    char output[16384] = {0};
+    size_t output_length = 0U;
+    int config_fd;
+    int pcap_fd;
+    int master_fd;
+    int status;
+    FILE *config_file;
+    pcap_t *dead_capture;
+    pcap_dumper_t *dumper;
+    pid_t child;
+
+    assert(sn_test_temp_template(config_path, sizeof(config_path), "sn-startup-config"));
+    assert(sn_test_temp_template(pcap_path, sizeof(pcap_path), "sn-startup-pcap"));
+    config_fd = mkstemp(config_path);
+    assert(config_fd >= 0);
+    config_file = fdopen(config_fd, "w");
+    assert(config_file != NULL);
+    assert(fputs(suppressed ? "startup_delay_ms = 0\ntainted_extensions = true\n" :
+                 "startup_delay_ms = 0\nstartup_wait_for_space = true\n", config_file) >= 0);
+    assert(fclose(config_file) == 0);
+    pcap_fd = mkstemp(pcap_path);
+    assert(pcap_fd >= 0 && close(pcap_fd) == 0);
+    dead_capture = pcap_open_dead(DLT_EN10MB, 256);
+    assert(dead_capture != NULL);
+    dumper = pcap_dump_open(dead_capture, pcap_path);
+    assert(dumper != NULL);
+    pcap_dump_close(dumper);
+    pcap_close(dead_capture);
+    child = forkpty(&master_fd, NULL, NULL, &size);
+    assert(child >= 0);
+    if (child == 0) {
+        (void)setenv("TERM", "xterm-256color", 1);
+        execl(binary, binary, "--read-pcap", pcap_path,
+              "--config", config_path, (char *)NULL);
+        _exit(127);
+    }
+    if (!suppressed) {
+        assert(read_until(master_fd, output, sizeof(output), &output_length,
+                          "Press Space to begin", 3000));
+        assert(strstr(output, heading) != NULL);
+        output[0] = '\0';
+        output_length = 0U;
+        assert(read_until(master_fd, output, sizeof(output), &output_length, "/", 1000));
+        assert(strstr(output, "q quit") == NULL);
+        assert(waitpid(child, &status, WNOHANG) == 0);
+        assert(write(master_fd, " ", 1U) == 1);
+    }
+    assert(read_until(master_fd, output, sizeof(output), &output_length, "q quit", 3000));
+    if (suppressed) {
+        assert(strstr(output, heading) == NULL);
+        assert(strstr(output, "extension code is not sandboxed") != NULL);
+    }
+    assert(write(master_fd, "q", 1U) == 1);
+    assert(waitpid(child, &status, 0) == child);
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    assert(close(master_fd) == 0);
+    assert(unlink(config_path) == 0 && unlink(pcap_path) == 0);
+}
+
 int main(void)
 {
     struct winsize terminal_size = {0};
@@ -333,6 +580,21 @@ int main(void)
     bool filters_cleared_by_reset;
     bool ssh_header_dump_visible;
     bool ssh_header_row_visible;
+
+    test_startup_suppressed();
+    test_startup_space_skips_delay();
+    test_startup_screen("xterm-256color", 80U, 18U, true, 0U,
+                        "\033[38;5;65m", "\033[38;5;131m");
+    test_startup_screen("xterm", 100U, 24U, false, 150U, "\033[32m", "\033[31m");
+    test_startup_screen("vt100", 80U, 18U, false, 150U, NULL, NULL);
+    test_startup_interrupt(SIGINT);
+    test_startup_interrupt(SIGTERM);
+    test_startup_input_failure();
+    test_frontend_cli_startup(GENERAL_CLI_PATH, "sniffit-ng startup", false);
+    test_frontend_cli_startup(DNS_CLI_PATH, "sniffit-dns startup", false);
+    test_frontend_cli_startup(LAN_CLI_PATH, "sniffit-lan startup", false);
+    test_frontend_cli_startup(ROUTING_CLI_PATH, "sniffit-routing startup", false);
+    test_frontend_cli_startup(DNS_CLI_PATH, "sniffit-dns startup", true);
 
     terminal_size.ws_row = 45U;
     terminal_size.ws_col = 80U;
@@ -353,9 +615,13 @@ int main(void)
             {.protocol = 6U, .port = 23U},
             {.protocol = 17U, .port = 53U}
         };
+        const struct sn_ui_startup_options startup = {
+            .program = "sniffit-ng", .wait_for_space = true, .delay_ms = 1000U
+        };
 
         (void)close(trigger_pipe[1]);
         (void)setenv("TERM", "xterm-256color", 1);
+        assert(sn_ui_startup_show(&startup) == SN_UI_STARTUP_READY);
         sn_monitor_init(&monitor, UINT64_MAX);
         decoder_modes[SN_DECODER_SSH] = SN_DECODER_RAW;
         sn_monitor_set_decode_options(&monitor, false, false, decoder_modes);
@@ -376,6 +642,11 @@ int main(void)
     }
 
     (void)close(trigger_pipe[0]);
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "Press Space to begin", 2000));
+    assert(write(master_fd, " ", 1U) == 1);
+    output[0] = '\0';
+    output_length = 0U;
     assert(read_until(master_fd, output, sizeof(output), &output_length,
                       "ppp0 ", 1000));
     assert(read_until(master_fd, output, sizeof(output), &output_length,

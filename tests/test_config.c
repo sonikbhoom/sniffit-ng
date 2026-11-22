@@ -48,6 +48,33 @@ static void test_payload_inspection_requires_recorded_ack(void)
     assert(unlink(path) == 0);
 }
 
+static void test_startup_options(void)
+{
+    char path[80];
+    char error[256] = {0};
+    struct sn_app_config config;
+
+    sn_config_init(&config);
+    assert(config.startup_delay_ms == 4000U && !config.startup_wait_for_space);
+    write_config_file(path, "startup_delay_ms = 0\nstartup_wait_for_space = true\n");
+    assert(sn_config_load_file(path, &config, error, sizeof(error)));
+    assert(config.startup_delay_ms == 0U && config.startup_wait_for_space);
+    assert(unlink(path) == 0);
+    write_config_file(path, "startup_delay_ms = 60000\nstartup_wait_for_space = false\n");
+    assert(sn_config_load_file(path, &config, error, sizeof(error)));
+    assert(config.startup_delay_ms == 60000U && !config.startup_wait_for_space);
+    assert(unlink(path) == 0);
+    const char *invalid[] = {"startup_delay_ms = 60001\n", "startup_delay_ms = -1\n",
+                             "startup_delay_ms = 1.5\n", "startup_wait_for_space = yes\n",
+                             "startup_delay_ms = 1\nstartup_delay_ms = 2\n",
+                             "startup_wait_for_space = true\nstartup_wait_for_space = false\n"};
+    for (size_t index = 0U; index < sizeof(invalid) / sizeof(invalid[0]); ++index) {
+        write_config_file(path, invalid[index]);
+        assert(!sn_config_load_file(path, &config, error, sizeof(error)));
+        assert(unlink(path) == 0);
+    }
+}
+
 static void test_payload_inspection_defaults_off(void)
 {
     char path[80];
@@ -351,6 +378,7 @@ static void test_priority_log_path(void)
 
 int main(void)
 {
+    test_startup_options();
     test_priority_log_path();
     test_priority_log_rotation_keys();
     test_hide_protocol_defaults_and_parsing();

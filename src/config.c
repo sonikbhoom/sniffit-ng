@@ -167,6 +167,7 @@ void sn_config_init(struct sn_app_config *config)
 {
     if (config != NULL) {
         *config = (struct sn_app_config){0};
+        config->startup_delay_ms = 4000U;
         config->ui_priority_ports[0] =
             (struct sn_ui_priority_port){.protocol = 6U, .port = 22U};
         config->ui_priority_ports[1] =
@@ -219,6 +220,8 @@ bool sn_config_load_file(const char *path,
     char line[CONFIG_LINE_CAPACITY];
     size_t line_number = 0U;
     bool inspect_setting_seen = false;
+    bool startup_delay_seen = false;
+    bool startup_wait_seen = false;
     bool full_decode_setting_seen = false;
     bool mdns_full_decode_setting_seen = false;
     bool external_address_setting_seen = false;
@@ -282,7 +285,31 @@ bool sn_config_load_file(const char *path,
         {
             char *key = trim(text);
             char *value = trim(equals + 1);
-            if (strcmp(key, "inspect_payloads") == 0 && !inspect_setting_seen) {
+            if (strcmp(key, "startup_delay_ms") == 0 && !startup_delay_seen) {
+                char *end = NULL;
+                unsigned long delay = strtoul(value, &end, 10);
+
+                startup_delay_seen = true;
+                if (value[0] < '0' || value[0] > '9' || *end != '\0' || delay > 60000UL) {
+                    fclose(stream);
+                    set_error(error_buffer, error_buffer_size,
+                              "startup_delay_ms must be 0-60000", line_number);
+                    return false;
+                }
+                config->startup_delay_ms = (unsigned int)delay;
+            } else if (strcmp(key, "startup_wait_for_space") == 0 && !startup_wait_seen) {
+                startup_wait_seen = true;
+                if (strcmp(value, "true") == 0) {
+                    config->startup_wait_for_space = true;
+                } else if (strcmp(value, "false") == 0) {
+                    config->startup_wait_for_space = false;
+                } else {
+                    fclose(stream);
+                    set_error(error_buffer, error_buffer_size,
+                              "startup_wait_for_space must be true or false", line_number);
+                    return false;
+                }
+            } else if (strcmp(key, "inspect_payloads") == 0 && !inspect_setting_seen) {
                 inspect_setting_seen = true;
                 if (strcmp(value, "true") == 0) {
                     config->inspect_payloads = true;

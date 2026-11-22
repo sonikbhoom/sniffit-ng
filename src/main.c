@@ -7,6 +7,7 @@
 #include "sniffit_ng/priority_log.h"
 #include "sniffit_ng/privilege.h"
 #include "sniffit_ng/ui.h"
+#include "sniffit_ng/ui_startup.h"
 
 #include <stdbool.h>
 #include <errno.h>
@@ -581,21 +582,6 @@ int main(int argc, char **argv)
                 SN_CONFIG_PAYLOAD_ACK_COMMENT);
         return 2;
     }
-    if (payload_inspection_enabled) {
-        fprintf(stderr,
-                "sniffit-ng: payload display enabled; inspect only authorized traffic and handle sensitive data ethically\n");
-    }
-    if (config.full_decode) {
-        fprintf(stderr,
-                "sniffit-ng: full Telnet packet hex enabled; captured bytes can include cleartext credentials and private data\n");
-    }
-    if (config.mdns_full_decode) {
-        fprintf(stderr, "sniffit-ng: UDP/5353 packet hex enabled; captured bytes can include private device and service names\n");
-    }
-    if (config.tainted_extensions) {
-        fprintf(stderr,
-                "sniffit-ng: tainted compile-time protocol extensions enabled; extension code is not sandboxed\n");
-    }
     if ((payload_logging_enabled || pcap_output_path != NULL) &&
         !acknowledge_capture_recording()) {
         fprintf(stderr, "sniffit-ng: capture recording was not acknowledged; refusing to continue\n");
@@ -603,6 +589,42 @@ int main(int argc, char **argv)
     }
     if (payload_logging_enabled && payload_log_path == NULL) {
         payload_log_path = "sniffit-ng-payload.log";
+    }
+
+    const struct sn_ui_startup_options startup = {
+        .program = argv[0],
+        .delay_ms = config.startup_delay_ms,
+        .wait_for_space = config.startup_wait_for_space,
+        .payload_inspection = payload_inspection_enabled,
+        .telnet_hex = config.full_decode,
+        .mdns_hex = config.mdns_full_decode,
+        .tainted_extensions = config.tainted_extensions,
+        .payload_logging = payload_logging_enabled,
+        .pcap_recording = pcap_output_path != NULL,
+        .priority_logging = config.priority_log_path[0] != '\0' && config.ui_priority_count > 0U,
+        .raw_flows = config.show_raw_flows,
+        .external_lookup = interface_name != NULL && config.resolve_external_addr,
+        .promiscuous_capture = promiscuous,
+    };
+    enum sn_ui_startup_result startup_result = sn_ui_startup_show(&startup);
+
+    if (startup_result == SN_UI_STARTUP_FAILED) {
+        fprintf(stderr, "%s: startup checklist input failed; capture not started\n", argv[0]);
+        return 1;
+    }
+    if (startup_result == SN_UI_STARTUP_SKIPPED) {
+        if (payload_inspection_enabled) {
+            fprintf(stderr, "%s: payload display enabled; inspect only authorized traffic and handle sensitive data ethically\n", argv[0]);
+        }
+        if (config.full_decode) {
+            fprintf(stderr, "%s: full Telnet packet hex enabled; captured bytes can include cleartext credentials and private data\n", argv[0]);
+        }
+        if (config.mdns_full_decode) {
+            fprintf(stderr, "%s: UDP/5353 packet hex enabled; captured bytes can include private device and service names\n", argv[0]);
+        }
+        if (config.tainted_extensions) {
+            fprintf(stderr, "%s: tainted compile-time protocol extensions enabled; extension code is not sandboxed\n", argv[0]);
+        }
     }
 
     const struct sn_priority_log_limits limits = {
