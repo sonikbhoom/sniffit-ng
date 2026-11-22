@@ -21,7 +21,13 @@ struct sn_priority_log {
     size_t port_count;
     bool local_known;
     uint8_t local_ipv4[4];
+    char session_id[33];
+    time_t session_started;
+    struct timespec monotonic_started;
+    enum sn_priority_log_source source;
 };
+
+static bool rotate(struct sn_priority_log *log);
 
 static long utc_day(time_t seconds)
 {
@@ -41,12 +47,16 @@ struct sn_priority_log *sn_priority_log_open(
     size_t port_count,
     const char *local_ipv4,
     const struct sn_priority_log_limits *limits,
+    enum sn_priority_log_source source,
     char *error_buffer,
     size_t error_buffer_size)
 {
     struct sn_priority_log *log;
     struct stat info;
     int descriptor;
+    FILE *random_stream;
+    unsigned char random_bytes[16];
+    struct timespec wall_time;
 
     if (path == NULL || path[0] != '/') {
         copy_error(error_buffer, error_buffer_size,
@@ -62,6 +72,21 @@ struct sn_priority_log *sn_priority_log_open(
         copy_error(error_buffer, error_buffer_size, "no priority ports to log");
         return NULL;
     }
+    if (source != SN_PRIORITY_LOG_LIVE && source != SN_PRIORITY_LOG_REPLAY) {
+        copy_error(error_buffer, error_buffer_size, "invalid priority log source");
+        return NULL;
+    }
+    random_stream = fopen("/dev/urandom", "rb");
+    if (random_stream == NULL) {
+        copy_error(error_buffer, error_buffer_size, "cannot open random source for session ID");
+        return NULL;
+    }
+    if (fread(random_bytes, 1U, sizeof(random_bytes), random_stream) != sizeof(random_bytes)) {
+        (void)fclose(random_stream);
+        copy_error(error_buffer, error_buffer_size, "cannot generate session ID");
+        return NULL;
+    }
+    (void)fclose(random_stream);
     descriptor = open(path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC,
                       S_IRUSR | S_IWUSR);
     if (descriptor < 0) {
@@ -89,6 +114,18 @@ struct sn_priority_log *sn_priority_log_open(
         copy_error(error_buffer, error_buffer_size, strerror(saved_errno));
         return NULL;
     }
+    if (clock_gettime(CLOCK_REALTIME, &wall_time) != 0 ||
+        clock_gettime(CLOCK_MONOTONIC, &log->monotonic_started) != 0) {
+        copy_error(error_buffer, error_buffer_size, "cannot read session clock");
+        (void)fclose(log->stream);
+        free(log);
+        return NULL;
+    }
+    for (size_t index = 0U; index < sizeof(random_bytes); ++index) {
+        (void)snprintf(log->session_id + index * 2U, 3U, "%02x", random_bytes[index]);
+    }
+    log->session_started = wall_time.tv_sec;
+    log->source = source;
     snprintf(log->path, sizeof(log->path), "%s", path);
     log->limits.max_bytes = limits != NULL && limits->max_bytes > 0UL ?
         limits->max_bytes : SN_PRIORITY_LOG_DEFAULT_MAX_BYTES;
@@ -100,6 +137,28 @@ struct sn_priority_log *sn_priority_log_open(
     log->port_count = port_count;
     if (local_ipv4 != NULL && local_ipv4[0] != '\0') {
         log->local_known = inet_pton(AF_INET, local_ipv4, log->local_ipv4) == 1;
+    }
+    if (log->size >= log->limits.max_bytes && !rotate(log)) {
+        copy_error(error_buffer, error_buffer_size, "cannot rotate priority log for session start");
+        if (log->stream != NULL) {
+            (void)fclose(log->stream);
+        }
+        free(log);
+        return NULL;
+    }
+    {
+        int written = fprintf(log->stream,
+            "{\"type\":\"session_start\",\"session\":\"%s\",\"started_unix\":%lld,\"source\":\"%s\"}\n",
+            log->session_id, (long long)log->session_started,
+            source == SN_PRIORITY_LOG_LIVE ? "live" : "replay");
+
+        if (written < 0 || fflush(log->stream) != 0) {
+            copy_error(error_buffer, error_buffer_size, "cannot write session start");
+            (void)fclose(log->stream);
+            free(log);
+            return NULL;
+        }
+        log->size += (unsigned long)written;
     }
     copy_error(error_buffer, error_buffer_size, "");
     return log;
@@ -235,11 +294,13 @@ bool sn_priority_log_observe(struct sn_priority_log *log,
     }
     written = fprintf(log->stream,
                 "{\"ts\":\"%s\",\"proto\":\"%s\",\"src\":\"%s\",\"sport\":%u,"
-                "\"dst\":\"%s\",\"dport\":%u,\"flags\":\"%s\",\"len\":%zu}\n",
+                "\"dst\":\"%s\",\"dport\":%u,\"flags\":\"%s\",\"len\":%zu,"
+                "\"session\":\"%s\",\"session_started_unix\":%lld,\"session_source\":\"%s\"}\n",
                 stamp, view.protocol == 6U ? "tcp" : "udp", source,
                 (unsigned int)source_port, destination,
                 (unsigned int)destination_port, flags,
-                view.ipv4_total_length);
+                view.ipv4_total_length, log->session_id, (long long)log->session_started,
+                log->source == SN_PRIORITY_LOG_LIVE ? "live" : "replay");
     if (written < 0) {
         return false;
     }
@@ -253,7 +314,31 @@ bool sn_priority_log_close(struct sn_priority_log *log)
     bool ok = true;
 
     if (log != NULL) {
-        ok = log->stream == NULL || fclose(log->stream) == 0;
+        struct timespec wall_time;
+        struct timespec monotonic_time;
+
+        if (log->stream == NULL || clock_gettime(CLOCK_REALTIME, &wall_time) != 0 ||
+            clock_gettime(CLOCK_MONOTONIC, &monotonic_time) != 0) {
+            ok = false;
+        } else if (log->size >= log->limits.max_bytes && !rotate(log)) {
+            ok = false;
+        } else {
+            long long elapsed_ms = ((long long)monotonic_time.tv_sec -
+                                    (long long)log->monotonic_started.tv_sec) * 1000LL +
+                ((long long)monotonic_time.tv_nsec - log->monotonic_started.tv_nsec) / 1000000LL;
+
+            if (fprintf(log->stream,
+                        "{\"type\":\"session_end\",\"session\":\"%s\",\"started_unix\":%lld,"
+                        "\"source\":\"%s\",\"ended_unix\":%lld,\"elapsed_ms\":%lld}\n",
+                        log->session_id, (long long)log->session_started,
+                        log->source == SN_PRIORITY_LOG_LIVE ? "live" : "replay",
+                        (long long)wall_time.tv_sec, elapsed_ms) < 0) {
+                ok = false;
+            }
+        }
+        if (log->stream != NULL && fclose(log->stream) != 0) {
+            ok = false;
+        }
         free(log);
     }
     return ok;

@@ -192,6 +192,9 @@ install(FILES arpwatch-ng.conf.example
     DESTINATION ${CMAKE_INSTALL_DATADIR}/arpwatch-ng
 )
 
+install(FILES scripts/scanmap-report.html scripts/scanmap-world.geojson
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/sniffit-ng
+)
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(sniffit_packet PRIVATE
         -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes

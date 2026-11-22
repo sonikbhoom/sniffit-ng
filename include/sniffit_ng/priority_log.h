@@ -19,12 +19,19 @@ struct sn_priority_log_limits {
     unsigned int keep;
 };
 
+enum sn_priority_log_source {
+    SN_PRIORITY_LOG_LIVE,
+    SN_PRIORITY_LOG_REPLAY
+};
+
 /*
  * Opens an append-only JSON Lines log of packets addressed to a UI priority
  * port. The file is created with owner-only permissions; symlinks, non-regular
  * files, foreign owners and group/other-accessible files are rejected.
  * local_ipv4 (dotted text, may be NULL or empty) restricts records to packets
  * sent to that address by another host. limits may be NULL for the defaults.
+ * Each open writes a session start and each successful close writes an end;
+ * abrupt termination or log rotation can leave boundaries unavailable.
  */
 struct sn_priority_log *sn_priority_log_open(
     const char *path,
@@ -32,6 +39,7 @@ struct sn_priority_log *sn_priority_log_open(
     size_t port_count,
     const char *local_ipv4,
     const struct sn_priority_log_limits *limits,
+    enum sn_priority_log_source source,
     char *error_buffer,
     size_t error_buffer_size);
 

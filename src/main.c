@@ -265,7 +265,8 @@ static int replay_pcap(const char *path,
         priority_count > 0U) {
         priority_log = sn_priority_log_open(priority_log_path, priority_ports,
                                             priority_count, NULL,
-                                            priority_log_limits, error, sizeof(error));
+                                            priority_log_limits, SN_PRIORITY_LOG_REPLAY,
+                                            error, sizeof(error));
         if (priority_log == NULL) {
             fprintf(stderr, "sniffit-ng: cannot open priority log: %s\n", error);
             (void)sn_payload_log_close(payload_log);
@@ -423,7 +424,8 @@ static int run_live_capture(const char *device,
         priority_count > 0U) {
         priority_log = sn_priority_log_open(priority_log_path, priority_ports,
                                             priority_count, network_info.local_ipv4,
-                                            priority_log_limits, error, sizeof(error));
+                                            priority_log_limits, SN_PRIORITY_LOG_LIVE,
+                                            error, sizeof(error));
         if (priority_log == NULL) {
             fprintf(stderr, "sniffit-ng: cannot open priority log after privilege drop: %s\n",
                     error);
