@@ -36,6 +36,8 @@ struct sn_flow {
     bool active;
     bool dns_session;
     bool tcp_syn_only_no_payload;
+    bool tcp_payload_seen;
+    uint32_t scan_kinds;
     uint8_t protocol;
     struct sn_flow_endpoint endpoints[2];
     uint64_t packets[2];
@@ -56,6 +58,7 @@ struct sn_flow_table {
     bool inspect_payloads;
     bool show_raw_flows;
     bool tainted_extensions;
+    bool scan_decode;
     enum sn_decoder_mode decoder_modes[SN_DECODER_MODULE_COUNT];
 };
 
@@ -76,6 +79,9 @@ void sn_flow_table_set_decode_options(struct sn_flow_table *table,
                                       bool tainted_extensions,
                                       const enum sn_decoder_mode modes[
                                           SN_DECODER_MODULE_COUNT]);
+
+/* Replaces protocol decode text with scan header decode for scan-classified packets. */
+void sn_flow_table_set_scan_decode(struct sn_flow_table *table, bool enabled);
 
 enum sn_flow_update_result sn_flow_table_update(
     struct sn_flow_table *table,

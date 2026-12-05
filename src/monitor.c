@@ -79,12 +79,9 @@ bool sn_monitor_set_full_decode(struct sn_monitor *monitor, bool enabled)
     return sn_monitor_set_hex_views(monitor, enabled, false);
 }
 
-bool sn_monitor_set_hex_views(struct sn_monitor *monitor, bool telnet, bool mdns)
+static bool apply_hex_views(struct sn_monitor *monitor, bool telnet, bool mdns, bool scan)
 {
-    if (monitor == NULL) {
-        return false;
-    }
-    if (telnet || mdns) {
+    if (telnet || mdns || scan) {
         if (monitor->full_decode_records == NULL) {
             monitor->full_decode_records = calloc(
                 SN_MONITOR_FULL_DECODE_HISTORY_CAPACITY,
@@ -93,11 +90,13 @@ bool sn_monitor_set_hex_views(struct sn_monitor *monitor, bool telnet, bool mdns
                 return false;
             }
         }
-        if (monitor->full_decode_enabled != telnet || monitor->mdns_full_decode_enabled != mdns) {
+        if (monitor->full_decode_enabled != telnet || monitor->mdns_full_decode_enabled != mdns ||
+            monitor->scan_full_decode_enabled != scan) {
             sn_monitor_clear_full_decode(monitor);
         }
         monitor->full_decode_enabled = telnet;
         monitor->mdns_full_decode_enabled = mdns;
+        monitor->scan_full_decode_enabled = scan;
         return true;
     }
     sn_monitor_clear_full_decode(monitor);
@@ -105,7 +104,32 @@ bool sn_monitor_set_hex_views(struct sn_monitor *monitor, bool telnet, bool mdns
     monitor->full_decode_records = NULL;
     monitor->full_decode_enabled = false;
     monitor->mdns_full_decode_enabled = false;
+    monitor->scan_full_decode_enabled = false;
     return true;
+}
+
+bool sn_monitor_set_hex_views(struct sn_monitor *monitor, bool telnet, bool mdns)
+{
+    if (monitor == NULL) {
+        return false;
+    }
+    return apply_hex_views(monitor, telnet, mdns, monitor->scan_full_decode_enabled);
+}
+
+bool sn_monitor_set_scan_hex_view(struct sn_monitor *monitor, bool enabled)
+{
+    if (monitor == NULL) {
+        return false;
+    }
+    return apply_hex_views(monitor, monitor->full_decode_enabled,
+                           monitor->mdns_full_decode_enabled, enabled);
+}
+
+void sn_monitor_set_scan_decode(struct sn_monitor *monitor, bool enabled)
+{
+    if (monitor != NULL) {
+        sn_flow_table_set_scan_decode(&monitor->flows, enabled);
+    }
 }
 
 bool sn_monitor_flow_has_hex_view(const struct sn_monitor *monitor, const struct sn_flow *flow)
@@ -116,7 +140,8 @@ bool sn_monitor_flow_has_hex_view(const struct sn_monitor *monitor, const struct
     return (monitor->full_decode_enabled && flow->protocol == 6U &&
             (flow->endpoints[0].port == 23U || flow->endpoints[1].port == 23U)) ||
            (monitor->mdns_full_decode_enabled && flow->protocol == 17U && !flow->dns_session &&
-            (flow->endpoints[0].port == 5353U || flow->endpoints[1].port == 5353U));
+            (flow->endpoints[0].port == 5353U || flow->endpoints[1].port == 5353U)) ||
+           (monitor->scan_full_decode_enabled && flow->scan_kinds != 0U);
 }
 
 void sn_monitor_clear_full_decode(struct sn_monitor *monitor)
@@ -157,6 +182,7 @@ void sn_monitor_destroy(struct sn_monitor *monitor)
     monitor->full_decode_records = NULL;
     monitor->full_decode_enabled = false;
     monitor->mdns_full_decode_enabled = false;
+    monitor->scan_full_decode_enabled = false;
     monitor->ssh_header_view_enabled = false;
 }
 

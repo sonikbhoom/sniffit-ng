@@ -130,6 +130,16 @@ static void test_full_decode_requires_specific_ack(void)
     assert(sn_config_load_file(path, &config, error, sizeof(error)));
     assert(config.mdns_full_decode && !config.full_decode);
     assert(unlink(path) == 0);
+
+    write_config_file(path, "scan_full_decode = true\n" SN_CONFIG_MDNS_FULL_DECODE_ACK_COMMENT "\n");
+    assert(!sn_config_load_file(path, &config, error, sizeof(error)));
+    assert(strstr(error, "scan_full_decode") != NULL);
+    assert(unlink(path) == 0);
+
+    write_config_file(path, "scan_full_decode = true\n" SN_CONFIG_SCAN_FULL_DECODE_ACK_COMMENT "\n");
+    assert(sn_config_load_file(path, &config, error, sizeof(error)));
+    assert(config.scan_full_decode && !config.mdns_full_decode);
+    assert(unlink(path) == 0);
 }
 
 static void test_ui_priority_ports_parse_tcp_and_udp(void)

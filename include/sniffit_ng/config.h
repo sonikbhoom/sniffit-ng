@@ -24,6 +24,8 @@ struct sn_ui_priority_port {
     "## User acknowledges Telnet hex display can expose credentials and private traffic."
 #define SN_CONFIG_MDNS_FULL_DECODE_ACK_COMMENT \
     "## User acknowledges mDNS hex display can expose private device and service names."
+#define SN_CONFIG_SCAN_FULL_DECODE_ACK_COMMENT \
+    "## User acknowledges scancap stores and displays packet bytes from unauthenticated sources."
 
 struct sn_app_config {
     unsigned int startup_delay_ms;
@@ -33,6 +35,8 @@ struct sn_app_config {
     bool full_decode;
     bool mdns_full_decode;
     bool mdns_full_decode_acknowledged;
+    bool scan_full_decode;
+    bool scan_full_decode_acknowledged;
     bool full_decode_acknowledged;
     bool resolve_external_addr;
     bool show_raw_flows;

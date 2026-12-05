@@ -36,7 +36,7 @@ Use Sniffit NG only on systems and networks you own or have permission to monito
 - Press `5` to filter by `tcp`, `udp`, `icmp`, `igmp`, `vrrp`, `bgp`, `dhcp4`, `gre`, `ospf2`, or `all`. BGP and DHCPv4 match their transport ports; selecting them does not require each packet to contain a complete protocol message.
 - A terminal view with connection details, basic source/destination filters, and configurable TCP/UDP priority ports.
 - A shared startup checklist shows enabled and disabled capture, privacy and extension settings before the TUI starts.
-- Focused entry points share the same IPv4 capture, parser, flow and UI libraries: `sniffit-dns` shows DNS over TCP/UDP port 53 and mDNS over UDP/5353, `sniffit-lan` shows supported IPv4 LAN services (ICMP, IGMP, VRRP, DNS, DHCPv4, SSDP, and mDNS), and `sniffit-routing` shows BGP, GRE, and OSPFv2. These profiles filter the displayed flows; they do not narrow capture or packet accounting. IPv6, including IPv6 mDNS, is not yet supported. `arpwatch-ng-tui` is a separate, low-level observer for seeing which local IPv4 peers are chatting via ARP; it is not intended to merge into the IP flow view.
+- Focused entry points share the same IPv4 capture, parser, flow and UI libraries: `sniffit-dns` shows DNS over TCP/UDP port 53 and mDNS over UDP/5353, `sniffit-lan` shows supported IPv4 LAN services (ICMP, IGMP, VRRP, DNS, DHCPv4, SSDP, and mDNS), and `sniffit-routing` shows BGP, GRE, and OSPFv2. `sniffit-scancap` shows scan-style probes and traceroute/echo traffic and keeps a 30-day SQLite history (see below). These profiles filter the displayed flows; they do not narrow capture or packet accounting. IPv6, including IPv6 mDNS, is not yet supported. `arpwatch-ng-tui` is a separate, low-level observer for seeing which local IPv4 peers are chatting via ARP; it is not intended to merge into the IP flow view.
 - UDP DNS traffic to port 53 is grouped into one session per IPv4 client/resolver pair, independent of the client's ephemeral port. The detail history retains the latest 32 decoded DNS messages in capture order and expires after five minutes without traffic.
 - UDP port 1900 is labeled SSDP as a service hint. Recognized UPnP discovery searches, announcements, and replies show the message type and discovery target (`ST` or `NT`) in flow details. The monitor does not send discovery requests or fetch advertised device URLs.
 - Per-flow detail-pane security advisories for recognized cleartext or unauthenticated services, kept separate from protocol summaries.
@@ -170,6 +170,26 @@ mdns_full_decode = true
 ```
 
 Press Enter on the UDP flow to see the latest retained frame. The Telnet and mDNS views share the eight-frame in-memory limit and do not write packets to disk. The mDNS view selects by port, not by inspecting the payload, and does not retain fragmented UDP packets.
+
+### sniffit-scancap
+
+`sniffit-scancap` is a receive-only frontend that shows only scan-style IPv4 traffic. It covers TCP SYN, FIN, NULL and XMAS probes; SYN+FIN and SYN+RST flag combinations; ICMP echo, timestamp and address-mask messages; ICMP time-exceeded and unreachable messages, including the quoted original header; and UDP traceroute probes to ports 33434-33534. A SYN flow leaves the view once it carries TCP payload. ICMP is shown even when `hide_protocols` hides it elsewhere. The flow detail shows a header decode for each packet: TTL with initial-TTL and hop estimates, IP ID, DF, TCP flags, window and options, ICMP id/sequence or quoted header, and a stack fingerprint. These are heuristics about unauthenticated source claims, not identification.
+
+Live capture records to SQLite under `<priority_log directory>/scancap/`. If `priority_log` is not set, it uses `${XDG_STATE_HOME:-~/.local/state}/sniffit-ng/scancap/`. The directory must be owned by you with mode 0700, and files are 0600. Each UTC day has its own `scancap-YYYYMMDD.sqlite3` file. Raw observations are kept for 7 days, and daily per-source aggregates and the shared `scancap-index.sqlite3` for 30 days. Packets whose source is the interface's own IPv4 are not recorded. Each day file stops adding raw rows at 256 MiB; aggregates continue. Recording is limited to 2000 observations per second. If the database fails, recording stops but capture continues, and the summary on exit reports the failure. Replays record only with `--scan-db /absolute/dir`, so fixtures never mix with live history.
+
+The index correlates claimed sources over weeks. It logs a `fingerprint_change` event when a source shows a new fingerprint within the same protocol class. It logs a `hop_change` event when its hop estimate moves by more than one. It logs a `fingerprint_match` event when a new source shares a fingerprint already seen from 1-15 other sources; more widely shared fingerprints are treated as common stacks. Assemble and report offline:
+
+```sh
+sniffit-scancap-assemble --report                     # report only, default directory
+sniffit-scancap-assemble --dir DIR --output scan.sqlite3 --report
+```
+
+The assembler opens inputs read-only and creates the output owner-only. Its 7- and 30-day windows count back from the newest day file. Packet hex and stored packet heads require:
+
+```ini
+scan_full_decode = true
+## User acknowledges scancap stores and displays packet bytes from unauthenticated sources.
+```
 
 The flow detail panel uses built-in service labels first, then the operating system's TCP/UDP services database (typically `/etc/services` on Linux). A local entry such as `my-device 45678/udp` labels an otherwise unmapped UDP port. These labels are port hints, not proof of what the packet contains.
 

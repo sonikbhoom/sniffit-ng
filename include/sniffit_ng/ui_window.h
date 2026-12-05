@@ -11,7 +11,8 @@ enum sn_ui_service_profile {
     SN_UI_SERVICE_GENERAL,
     SN_UI_SERVICE_DNS,
     SN_UI_SERVICE_LAN,
-    SN_UI_SERVICE_ROUTING
+    SN_UI_SERVICE_ROUTING,
+    SN_UI_SERVICE_SCAN
 };
 
 struct sn_ui_flow_filter {

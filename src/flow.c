@@ -1,4 +1,5 @@
 #include "sniffit_ng/flow.h"
+#include "sniffit_ng/scan_classify.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -165,12 +166,21 @@ void sn_flow_table_set_decode_options(struct sn_flow_table *table,
     }
 }
 
+void sn_flow_table_set_scan_decode(struct sn_flow_table *table, bool enabled)
+{
+    if (table != NULL) {
+        table->scan_decode = enabled;
+    }
+}
+
 enum sn_flow_update_result sn_flow_table_update(
     struct sn_flow_table *table,
     const struct sn_packet_view *packet,
     uint64_t timestamp_ns,
     const struct sn_flow **flow_out)
 {
+    struct sn_scan_observation scan;
+    bool scan_classified;
     struct flow_key key;
     struct sn_flow *slot = NULL;
     enum sn_flow_update_result key_result;
@@ -237,6 +247,13 @@ enum sn_flow_update_result sn_flow_table_update(
         slot->tcp_syn_only_no_payload = false;
     }
 
+    scan_classified = sn_scan_classify(packet, &scan);
+    if (scan_classified) {
+        slot->scan_kinds |= sn_scan_kind_bit(scan.kind);
+    }
+    if (packet->protocol == 6U && packet->payload_length > 0U) {
+        slot->tcp_payload_seen = true;
+    }
     increment_saturated(&slot->packets[key.direction], 1U);
     increment_saturated(&slot->bytes[key.direction], packet->ipv4_total_length);
     slot->last_seen_ns = timestamp_ns;
@@ -250,11 +267,19 @@ enum sn_flow_update_result sn_flow_table_update(
     }
     {
         char decoded[SN_PACKET_DECODE_TEXT_CAPACITY];
+        bool have_text;
 
-        if (sn_protocol_decode_with_modes(packet, decoded, sizeof(decoded),
-                          table->show_raw_flows,
-                          table->tainted_extensions,
-                          table->decoder_modes)) {
+        if (table->scan_decode && scan_classified) {
+            /* Truncated detail is still bounded and NUL-terminated. */
+            (void)sn_scan_format_detail(&scan, decoded, sizeof(decoded));
+            have_text = true;
+        } else {
+            have_text = sn_protocol_decode_with_modes(packet, decoded, sizeof(decoded),
+                                                      table->show_raw_flows,
+                                                      table->tainted_extensions,
+                                                      table->decoder_modes);
+        }
+        if (have_text) {
             struct sn_packet_decode_record *record =
                 &slot->decode_history[slot->decode_history_next];
             size_t history_capacity = decode_history_capacity(slot);

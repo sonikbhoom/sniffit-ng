@@ -1,5 +1,6 @@
 #include "sniffit_ng/ui.h"
 #include "sniffit_ng/icmp_payload_view.h"
+#include "sniffit_ng/scan_classify.h"
 
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -778,6 +779,15 @@ static void append_full_decode_record(WINDOW *history,
         }
         (void)waddstr(history, "]\n");
     }
+    if (parse_result == SN_PACKET_OK) {
+        struct sn_scan_observation scan;
+        char scan_detail[320];
+
+        if (sn_scan_classify(&view, &scan)) {
+            (void)sn_scan_format_detail(&scan, scan_detail, sizeof(scan_detail));
+            (void)wprintw(history, "%s\n", scan_detail);
+        }
+    }
     (void)waddstr(history,
                   "IP source is unauthenticated; link source is local-link metadata.\n");
     if (record->stored_length < record->captured_length) {
@@ -946,6 +956,7 @@ static bool append_latest_full_decode(struct sn_monitor *monitor,
             (void)wprintw(history,
                           "Full Decode: no recent valid %s packet is retained.\n"
                           "Malformed or truncated packets are not attached to flows.\n",
+                          flow->scan_kinds != 0U ? "scan" :
                           flow->protocol == 17U ? "UDP/5353" : "TCP/23");
         }
         return false;
@@ -1191,14 +1202,24 @@ static void draw_detail_contents(struct ui_detail_context *context,
     }
     (void)werase(panel);
     (void)box(panel, 0, 0);
-    (void)mvwprintw(panel, 1, 2, "%s%s flow%s", protocol_name(flow->protocol),
-                    flow->dns_session ? " DNS" : "",
-                    flow->tcp_syn_only_no_payload ?
-                        " | SYN ONLY / NO PAYLOAD" :
-                    sn_monitor_flow_has_hex_view(context->monitor, flow) ?
-                        " | FULL HEX" :
-                    context->monitor->ssh_header_view_enabled && flow_is_ssh(flow) ?
-                        " | SSH HEADER VIEW" : "");
+    if (context->monitor->flows.scan_decode && flow->scan_kinds != 0U) {
+        char kinds[96];
+
+        (void)sn_scan_format_kinds(flow->scan_kinds, kinds, sizeof(kinds));
+        (void)mvwprintw(panel, 1, 2, "%s flow | SCAN %s%s", protocol_name(flow->protocol),
+                        kinds,
+                        sn_monitor_flow_has_hex_view(context->monitor, flow) ?
+                            " | FULL HEX" : "");
+    } else {
+        (void)mvwprintw(panel, 1, 2, "%s%s flow%s", protocol_name(flow->protocol),
+                        flow->dns_session ? " DNS" : "",
+                        flow->tcp_syn_only_no_payload ?
+                            " | SYN ONLY / NO PAYLOAD" :
+                        sn_monitor_flow_has_hex_view(context->monitor, flow) ?
+                            " | FULL HEX" :
+                        context->monitor->ssh_header_view_enabled && flow_is_ssh(flow) ?
+                            " | SSH HEADER VIEW" : "");
+    }
     (void)mvwprintw(panel, 2, 2, "A %u.%u.%u.%u:%s",
                     flow->endpoints[0].ipv4[0], flow->endpoints[0].ipv4[1],
                     flow->endpoints[0].ipv4[2], flow->endpoints[0].ipv4[3],
