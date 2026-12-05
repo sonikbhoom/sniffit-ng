@@ -33,6 +33,8 @@ static void display_startup(const struct sn_ui_startup_options *options, bool co
         {"Raw flow metadata", "IPv4 metadata only", options->raw_flows},
         {"External IP lookup", "May contact ifconfig.io", options->external_lookup},
         {"Promiscuous capture", "May receive additional traffic", options->promiscuous_capture},
+        {"Scan database", "Persistent claimed-source metadata, 30 days", options->scan_database},
+        {"Scan packet hex", "Stores first 64 bytes; may include payload", options->scan_hex},
     };
     char program[48];
     const char *name = options->program != NULL ? options->program : "sniffit-ng";

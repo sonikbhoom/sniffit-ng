@@ -6,6 +6,8 @@
 #undef NDEBUG
 #endif
 #include <assert.h>
+#include "test_scan_frames.h"
+#include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <pcap/pcap.h>
@@ -16,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
@@ -370,7 +373,12 @@ static void test_startup_screen(const char *terminal, unsigned short columns,
     if (enabled_color != NULL) {
         assert(strstr(output, enabled_color) != NULL && strstr(output, disabled_color) != NULL);
     } else {
-        assert(strstr(output, "\033[3") == NULL);
+        /* Only SGR foreground colours count; cursor motion such as ESC[3B is allowed. */
+        for (const char *escape = strstr(output, "\033[3"); escape != NULL;
+             escape = strstr(escape + 1, "\033[3")) {
+            assert(!(escape[3] >= '0' && escape[3] <= '9' &&
+                     (escape[4] == 'm' || escape[4] == ';')));
+        }
     }
     if (manual) {
         output[0] = '\0';
@@ -559,6 +567,105 @@ static void test_frontend_cli_startup(const char *binary, const char *heading, b
     assert(waitpid(child, &status, 0) == child);
     assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     assert(close(master_fd) == 0);
+    assert(unlink(config_path) == 0 && unlink(pcap_path) == 0);
+}
+
+static void test_scancap_cli_replay(void)
+{
+    static const struct scan_ip_spec scanner = {
+        .source = {198U, 51U, 100U, 7U}, .destination = {192U, 0U, 2U, 10U}, .ttl = 52U,
+    };
+    static const struct scan_ip_spec client = {
+        .source = {203U, 0U, 113U, 44U}, .destination = {192U, 0U, 2U, 10U}, .ttl = 60U,
+    };
+    struct winsize size = {.ws_row = 24U, .ws_col = 100U};
+    struct pcap_pkthdr header = {0};
+    char config_path[4096];
+    char pcap_path[4096];
+    char root[4096];
+    char directory[4200];
+    char output[32768] = {0};
+    uint8_t frame[SCAN_FRAME_CAPACITY];
+    uint8_t transport[128];
+    size_t output_length = 0U;
+    struct stat info;
+    int config_fd;
+    int pcap_fd;
+    int master_fd;
+    int status;
+    pcap_t *dead_capture;
+    pcap_dumper_t *dumper;
+    pid_t child;
+    DIR *listing;
+    struct dirent *entry;
+
+    assert(sn_test_temp_template(config_path, sizeof(config_path), "sn-scancap-config"));
+    assert(sn_test_temp_template(pcap_path, sizeof(pcap_path), "sn-scancap-pcap"));
+    assert(sn_test_temp_template(root, sizeof(root), "sn-scancap-db"));
+    assert(mkdtemp(root) != NULL);
+    assert(snprintf(directory, sizeof(directory), "%s/scancap", root) > 0);
+    config_fd = mkstemp(config_path);
+    assert(config_fd >= 0);
+    assert(write(config_fd, "startup_delay_ms = 0\n", 21U) == 21);
+    assert(close(config_fd) == 0);
+    pcap_fd = mkstemp(pcap_path);
+    assert(pcap_fd >= 0 && close(pcap_fd) == 0);
+    dead_capture = pcap_open_dead(DLT_EN10MB, SCAN_FRAME_CAPACITY);
+    assert(dead_capture != NULL);
+    dumper = pcap_dump_open(dead_capture, pcap_path);
+    assert(dumper != NULL);
+    header.ts.tv_sec = 1793491200;
+    header.caplen = header.len = (bpf_u_int32)scan_build_frame(
+        frame, &scanner, 6U, transport,
+        scan_build_tcp(transport, 40000U, 23U, 0x29U, 1024U, NULL, 0U, 0U));
+    pcap_dump((u_char *)dumper, &header, frame);
+    header.caplen = header.len = (bpf_u_int32)scan_build_frame(
+        frame, &client, 6U, transport,
+        scan_build_tcp(transport, 50000U, 443U, 0x18U, 501U, NULL, 0U, 20U));
+    pcap_dump((u_char *)dumper, &header, frame);
+    pcap_dump_close(dumper);
+    pcap_close(dead_capture);
+
+    child = forkpty(&master_fd, NULL, NULL, &size);
+    assert(child >= 0);
+    if (child == 0) {
+        (void)setenv("TERM", "xterm-256color", 1);
+        execl(SCANCAP_CLI_PATH, SCANCAP_CLI_PATH, "--read-pcap", pcap_path,
+              "--config", config_path, "--scan-db", directory, (char *)NULL);
+        _exit(127);
+    }
+    assert(read_until(master_fd, output, sizeof(output), &output_length, "q quit", 3000));
+    assert(strstr(output, "recorded=1 ") != NULL);
+    assert(strstr(output, "scan / trace") != NULL);
+    assert(strstr(output, "198.51.100.7") != NULL);
+    assert(strstr(output, "203.0.113.44") == NULL);
+    output[0] = '\0';
+    output_length = 0U;
+    assert(write(master_fd, "\n", 1U) == 1);
+    assert(read_until(master_fd, output, sizeof(output), &output_length, "| SCAN xmas", 2000));
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "FP tcp:t64:df0:w1024:o=", 2000));
+    assert(write(master_fd, "q", 1U) == 1);
+    assert(write(master_fd, "q", 1U) == 1);
+    assert(waitpid(child, &status, 0) == child);
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    assert(close(master_fd) == 0);
+
+    assert(stat(directory, &info) == 0 && (info.st_mode & 0777U) == 0700U);
+    listing = opendir(directory);
+    assert(listing != NULL);
+    while ((entry = readdir(listing)) != NULL) {
+        char path[4500];
+
+        if (entry->d_name[0] == '.') {
+            continue;
+        }
+        assert(snprintf(path, sizeof(path), "%s/%s", directory, entry->d_name) > 0);
+        assert(stat(path, &info) == 0 && (info.st_mode & 0777U) == 0600U);
+        assert(unlink(path) == 0);
+    }
+    closedir(listing);
+    assert(rmdir(directory) == 0 && rmdir(root) == 0);
     assert(unlink(config_path) == 0 && unlink(pcap_path) == 0);
 }
 

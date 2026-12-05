@@ -1,4 +1,5 @@
 #include "sniffit_ng/ui_window.h"
+#include "sniffit_ng/scan_classify.h"
 
 #include <arpa/inet.h>
 #include <assert.h>
@@ -202,6 +203,21 @@ static void test_service_profiles_select_expected_flows(void)
     flow.protocol = 99U;
     flow.endpoints[1].port = 65000U;
     assert(sn_ui_flow_matches(&flow, &filter));
+
+    filter.service_profile = SN_UI_SERVICE_SCAN;
+    assert(!sn_ui_flow_matches(&flow, &filter));
+    flow.scan_kinds = sn_scan_kind_bit(SN_SCAN_TCP_SYN);
+    assert(sn_ui_flow_matches(&flow, &filter));
+    flow.tcp_payload_seen = true;
+    assert(!sn_ui_flow_matches(&flow, &filter));
+    flow.scan_kinds |= sn_scan_kind_bit(SN_SCAN_TCP_XMAS);
+    assert(sn_ui_flow_matches(&flow, &filter));
+    flow = (struct sn_flow){.protocol = 1U,
+                            .scan_kinds = sn_scan_kind_bit(SN_SCAN_ICMP_ECHO_REQUEST)};
+    filter.hidden_protocols[0] = 1U;
+    filter.hidden_protocol_count = 1U;
+    assert(sn_ui_flow_matches(&flow, &filter));
+    filter.hidden_protocol_count = 0U;
 
     assert(strcmp(sn_ui_service_profile_name(SN_UI_SERVICE_DNS), "DNS / mDNS") == 0);
 }

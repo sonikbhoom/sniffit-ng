@@ -17,6 +17,8 @@ struct sn_ui_startup_options {
     bool raw_flows;
     bool external_lookup;
     bool promiscuous_capture;
+    bool scan_database;
+    bool scan_hex;
 };
 
 enum sn_ui_startup_result {

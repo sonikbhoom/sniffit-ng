@@ -249,3 +249,22 @@ The capture/parser foundation is currently Ethernet plus IPv4. Prioritize decode
 Each remaining backlog entry has an isolated placeholder source module under `src/decode_*.c`. These stubs are compiled but deliberately not called by the active dispatcher; they return "not decoded" and do not claim protocol support. Replace a stub only when its parser prerequisites and focused malformed/truncated fixtures are ready.
 
 **Cross-cutting requirements:** Keep decoders in protocol-specific modules behind a dispatcher; expose decoder capability/status separately from payload-inspection consent; never let decoder output affect packet acceptance or flow accounting. Add IPv6, Ethernet-II protocol dispatch, and any required DLT/link-type support before claiming coverage for protocols that depend on them. Do not send probes to discover protocol support; use generated fixtures and authorized local traffic only.
+
+## sniffit-scancap (status: in progress, target 0.1.6)
+
+Decisions (2026-11-27): TCP SYN-only plus FIN/NULL/XMAS (and SYN+FIN/SYN+RST odd flags); metadata plus first 64 IPv4 bytes only with an exact config acknowledgment; daily rotated DB files (raw rows 7 days, aggregates 30 days) assembled offline by a Python script; DB in `<priority_log dir>/scancap/`, else `${XDG_STATE_HOME:-~/.local/state}/sniffit-ng/scancap/`; flag fingerprint changes per claimed IP and match sources sharing an identified fingerprint.
+
+Status (2026-12-05): slices 1-4 implemented. Clang ASan/UBSan and GCC Release suites pass 31 tests (live loopback skipped without `CAP_NET_RAW`); the user also ran live capture on `ppp0`, with daily records observed across Dec 3-5. This confirms live recording, not 30-day retention, long-run growth, or behaviour under floods.
+
+Parked: in-UI database status line (failures are reported only on exit, priority medium); configurable retention/raw days and size caps (constants for now, low); IPv6 scan classification (needs IPv6 parser, medium); cross-file fingerprint correlation in assembled reports (daily aggregates are included, but the report does not yet rebuild the source/fingerprint index from them, low).
+
+Receive-only frontend showing only scan-style traffic, with a 30-day SQLite history correlated by *claimed* (unauthenticated) source IPv4.
+
+| Slice | Deliverable | Pass/fail check |
+|---|---|---|
+| 1 | Packet classifier `src/scan_classify.c` (TCP SYN-only, FIN/NULL/XMAS/odd flags, ICMP echo/timestamp/addr-mask, ICMP time-exceeded/unreachable with quoted-header decode, UDP to closed-style high ports/traceroute 33434-33534); `SN_UI_SERVICE_SCAN` profile; `sniffit-scancap` CMake target | Offline pcap fixtures (valid, truncated, malformed, EOF) classify exactly; non-scan flows hidden |
+| 2 | `src/scan_db.c` SQLite recorder: `<priority_log_dir>/scancap/scancap.sqlite3`, dirs 0700/file 0600, WAL, bounded synchronous batches on the capture thread, prepared statements only, metadata only (no payload) | Synthetic tests: schema create/reopen, correlation across sessions/days, retention purge at 30 days, disk-full/locked DB does not stop capture |
+| 3 | Scan detail view: simplified one-line summary + full header decode (IP/TCP/ICMP/UDP fields, ICMP-quoted inner header), reusing bounded hex ring | PTY render test with fixture data at 80x24 and wide terminals |
+| 4 | `scripts/sniffit-scancap-assemble.py` offline assembly/report (per-source days, event counts, shared fingerprints); docs and install | Assembler runs against test DB; inputs read-only and no network lookups |
+
+Correlation keys per claimed source: IPv4, first/last seen, distinct days, sessions, per-day/per-dst-port/per-kind counts, observed TTL/IP-ID/TCP window/MSS/options fingerprint, ICMP id. Raw per-packet rows are capped (rate limit + daily cap) and aggregated after N days to bound size.

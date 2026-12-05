@@ -1,4 +1,5 @@
 #include "sniffit_ng/ui_window.h"
+#include "sniffit_ng/scan_classify.h"
 
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -224,6 +225,7 @@ const char *sn_ui_service_profile_name(enum sn_ui_service_profile profile)
     case SN_UI_SERVICE_DNS: return "DNS / mDNS";
     case SN_UI_SERVICE_LAN: return "LAN IPv4";
     case SN_UI_SERVICE_ROUTING: return "routing";
+    case SN_UI_SERVICE_SCAN: return "scan / trace";
     default: return "unknown";
     }
 }
@@ -252,6 +254,11 @@ static bool matches_service_profile(const struct sn_flow *flow,
     case SN_UI_SERVICE_ROUTING:
         return (flow->protocol == 6U && flow_has_port(flow, 179U)) ||
                flow->protocol == 47U || flow->protocol == 89U;
+    case SN_UI_SERVICE_SCAN:
+        /* SYN flows drop out once TCP payload shows a real session. */
+        return (flow->scan_kinds & ~sn_scan_kind_bit(SN_SCAN_TCP_SYN)) != 0U ||
+               ((flow->scan_kinds & sn_scan_kind_bit(SN_SCAN_TCP_SYN)) != 0U &&
+                !flow->tcp_payload_seen);
     default:
         return false;
     }
@@ -277,7 +284,8 @@ bool sn_ui_flow_matches(const struct sn_flow *flow,
                flow->endpoints[1].port <= filter->protocol_port_last))) {
             return false;
         }
-    } else if (!filter->show_all_protocols) {
+    } else if (!filter->show_all_protocols &&
+               filter->service_profile != SN_UI_SERVICE_SCAN) {
         for (size_t index = 0U; index < filter->hidden_protocol_count &&
                                 index < SN_CONFIG_HIDE_PROTOCOL_CAPACITY; ++index) {
             if (flow->protocol == filter->hidden_protocols[index]) {
