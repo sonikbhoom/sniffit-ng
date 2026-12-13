@@ -5,10 +5,13 @@
 #include <stdio.h>
 #include <string.h>
 
+static struct sn_flow_table test_flow_tables[16];
+static size_t test_flow_table_index = 0U;
+
 struct packet_fixture {
     struct sn_packet_view view;
     uint8_t transport[64];
-    uint8_t payload[64];
+    uint8_t payload[256];
 };
 
 static void set_port(uint8_t *bytes, uint16_t port)
@@ -96,87 +99,87 @@ static struct packet_fixture make_dns_packet(bool response,
 
 static void test_reverse_packets_update_one_flow(void)
 {
-    struct sn_flow_table table;
+    struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
     const struct sn_flow *flow;
     struct packet_fixture outbound = make_tcp_packet(1U, 12345U, 2U, 443U, 60U);
     struct packet_fixture inbound = make_tcp_packet(2U, 443U, 1U, 12345U, 80U);
 
     bind_packet_buffer(&outbound);
     bind_packet_buffer(&inbound);
-    sn_flow_table_init(&table, 100U);
-    assert(sn_flow_table_update(&table, &outbound.view, 10U, &flow) == SN_FLOW_CREATED);
-    assert(sn_flow_table_count(&table) == 1U);
+    sn_flow_table_init(table, 100U);
+    assert(sn_flow_table_update(table, &outbound.view, 10U, &flow) == SN_FLOW_CREATED);
+    assert(sn_flow_table_count(table) == 1U);
     assert(flow->packets[0] == 1U && flow->packets[1] == 0U);
     assert(flow->bytes[0] == 60U);
 
-    assert(sn_flow_table_update(&table, &inbound.view, 20U, &flow) == SN_FLOW_UPDATED);
-    assert(sn_flow_table_count(&table) == 1U);
+    assert(sn_flow_table_update(table, &inbound.view, 20U, &flow) == SN_FLOW_UPDATED);
+    assert(sn_flow_table_count(table) == 1U);
     assert(flow->packets[0] == 1U && flow->packets[1] == 1U);
     assert(flow->bytes[1] == 80U);
 }
 
 static void test_syn_only_flow_requires_header_only_syn_packets(void)
 {
-    struct sn_flow_table table;
+    struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
     const struct sn_flow *flow = NULL;
     struct packet_fixture packet = make_tcp_packet(1U, 40000U, 2U, 23U, 40U);
 
     bind_packet_buffer(&packet);
     packet.transport[13] = 0x02U;
-    sn_flow_table_init(&table, UINT64_MAX);
-    assert(sn_flow_table_update(&table, &packet.view, 1U, &flow) == SN_FLOW_CREATED);
+    sn_flow_table_init(table, UINT64_MAX);
+    assert(sn_flow_table_update(table, &packet.view, 1U, &flow) == SN_FLOW_CREATED);
     assert(flow->tcp_syn_only_no_payload);
-    assert(sn_flow_table_update(&table, &packet.view, 2U, &flow) == SN_FLOW_UPDATED);
+    assert(sn_flow_table_update(table, &packet.view, 2U, &flow) == SN_FLOW_UPDATED);
     assert(flow->tcp_syn_only_no_payload);
 
     packet.transport[13] = 0x12U;
-    assert(sn_flow_table_update(&table, &packet.view, 3U, &flow) == SN_FLOW_UPDATED);
+    assert(sn_flow_table_update(table, &packet.view, 3U, &flow) == SN_FLOW_UPDATED);
     assert(!flow->tcp_syn_only_no_payload);
 
     packet = make_tcp_packet(3U, 40001U, 4U, 23U, 41U);
     bind_packet_buffer(&packet);
     packet.transport[13] = 0x02U;
     packet.view.payload_length = 1U;
-    assert(sn_flow_table_update(&table, &packet.view, 4U, &flow) == SN_FLOW_CREATED);
+    assert(sn_flow_table_update(table, &packet.view, 4U, &flow) == SN_FLOW_CREATED);
     assert(!flow->tcp_syn_only_no_payload);
 }
 
 static void test_idle_timeout_expires_flow(void)
 {
-    struct sn_flow_table table;
+    struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
     const struct sn_flow *flow;
     struct packet_fixture packet = make_tcp_packet(1U, 12345U, 2U, 443U, 60U);
 
     bind_packet_buffer(&packet);
-    sn_flow_table_init(&table, 50U);
-    assert(sn_flow_table_update(&table, &packet.view, 10U, &flow) == SN_FLOW_CREATED);
-    assert(sn_flow_table_update(&table, &packet.view, 60U, &flow) == SN_FLOW_CREATED);
-    assert(sn_flow_table_count(&table) == 1U);
+    sn_flow_table_init(table, 50U);
+    assert(sn_flow_table_update(table, &packet.view, 10U, &flow) == SN_FLOW_CREATED);
+    assert(sn_flow_table_update(table, &packet.view, 60U, &flow) == SN_FLOW_CREATED);
+    assert(sn_flow_table_count(table) == 1U);
     assert(flow->packets[0] == 1U);
 }
 
 static void test_invalid_and_unsupported_packets(void)
 {
-    struct sn_flow_table table;
+    struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
     struct packet_fixture packet = make_tcp_packet(1U, 12345U, 2U, 443U, 60U);
 
     bind_packet_buffer(&packet);
-    sn_flow_table_init(&table, 100U);
+    sn_flow_table_init(table, 100U);
     packet.view.protocol = 47U;
-    assert(sn_flow_table_update(&table, &packet.view, 10U, NULL) == SN_FLOW_IGNORED);
+    assert(sn_flow_table_update(table, &packet.view, 10U, NULL) == SN_FLOW_IGNORED);
     packet.view.protocol = 6U;
     packet.view.transport_header_present = false;
-    assert(sn_flow_table_update(&table, &packet.view, 10U, NULL) == SN_FLOW_INVALID);
-    assert(sn_flow_table_update(&table, NULL, 10U, NULL) == SN_FLOW_INVALID);
-    assert(sn_flow_table_count(&table) == 0U);
+    assert(sn_flow_table_update(table, &packet.view, 10U, NULL) == SN_FLOW_INVALID);
+    assert(sn_flow_table_update(table, NULL, 10U, NULL) == SN_FLOW_INVALID);
+    assert(sn_flow_table_count(table) == 0U);
 }
 
 static void test_capacity_evicts_oldest_flow(void)
 {
-    struct sn_flow_table table;
+    struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
     struct packet_fixture packet;
 
-    sn_flow_table_init(&table, UINT64_MAX);
+    sn_flow_table_init(table, UINT64_MAX);
     for (size_t index = 0U; index < SN_FLOW_TABLE_CAPACITY + 1U; ++index) {
         packet = make_tcp_packet((uint8_t)(index & 0xffU),
                                  (uint16_t)(1000U + index),
@@ -184,45 +187,45 @@ static void test_capacity_evicts_oldest_flow(void)
         bind_packet_buffer(&packet);
         packet.view.source_ipv4[1] = (uint8_t)(index >> 8);
         enum sn_flow_update_result result = sn_flow_table_update(
-            &table, &packet.view, (uint64_t)index + 1U, NULL);
+            table, &packet.view, (uint64_t)index + 1U, NULL);
         if (index < SN_FLOW_TABLE_CAPACITY) {
             assert(result == SN_FLOW_CREATED);
         } else {
             assert(result == SN_FLOW_EVICTED);
         }
     }
-    assert(sn_flow_table_count(&table) == SN_FLOW_TABLE_CAPACITY);
+    assert(sn_flow_table_count(table) == SN_FLOW_TABLE_CAPACITY);
 }
 
 static void test_time_must_be_monotonic_per_flow(void)
 {
-    struct sn_flow_table table;
+    struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
     struct packet_fixture packet = make_tcp_packet(1U, 12345U, 2U, 443U, 60U);
 
     bind_packet_buffer(&packet);
-    sn_flow_table_init(&table, 100U);
-    assert(sn_flow_table_update(&table, &packet.view, 20U, NULL) == SN_FLOW_CREATED);
-    assert(sn_flow_table_update(&table, &packet.view, 19U, NULL) == SN_FLOW_INVALID);
+    sn_flow_table_init(table, 100U);
+    assert(sn_flow_table_update(table, &packet.view, 20U, NULL) == SN_FLOW_CREATED);
+    assert(sn_flow_table_update(table, &packet.view, 19U, NULL) == SN_FLOW_INVALID);
 }
 
 static void test_counters_saturate(void)
 {
-    struct sn_flow_table table;
+    struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
     struct packet_fixture packet = make_tcp_packet(1U, 12345U, 2U, 443U, 60U);
 
     bind_packet_buffer(&packet);
-    sn_flow_table_init(&table, 100U);
-    assert(sn_flow_table_update(&table, &packet.view, 10U, NULL) == SN_FLOW_CREATED);
-    table.entries[0].packets[0] = UINT64_MAX;
-    table.entries[0].bytes[0] = UINT64_MAX;
-    assert(sn_flow_table_update(&table, &packet.view, 20U, NULL) == SN_FLOW_UPDATED);
-    assert(table.entries[0].packets[0] == UINT64_MAX);
-    assert(table.entries[0].bytes[0] == UINT64_MAX);
+    sn_flow_table_init(table, 100U);
+    assert(sn_flow_table_update(table, &packet.view, 10U, NULL) == SN_FLOW_CREATED);
+    table->entries[0].packets[0] = UINT64_MAX;
+    table->entries[0].bytes[0] = UINT64_MAX;
+    assert(sn_flow_table_update(table, &packet.view, 20U, NULL) == SN_FLOW_UPDATED);
+    assert(table->entries[0].packets[0] == UINT64_MAX);
+    assert(table->entries[0].bytes[0] == UINT64_MAX);
 }
 
 static void test_icmp_payload_requires_opt_in_and_is_bounded(void)
 {
-    struct sn_flow_table table;
+    struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
     struct sn_packet_view packet = {0};
     const struct sn_flow *flow = NULL;
     uint8_t icmp_header[8] = {8U, 0U, 0U, 0U, 0x12U, 0x34U, 0U, 7U};
@@ -246,16 +249,16 @@ static void test_icmp_payload_requires_opt_in_and_is_bounded(void)
     packet.payload = payload;
     packet.payload_length = 128U;
 
-    sn_flow_table_init(&table, 100U);
-    assert(sn_flow_table_update(&table, &packet, 1U, &flow) == SN_FLOW_CREATED);
+    sn_flow_table_init(table, 100U);
+    assert(sn_flow_table_update(table, &packet, 1U, &flow) == SN_FLOW_CREATED);
     assert(flow != NULL && flow->icmp_history_count == 0U);
     assert(strcmp(flow->security_advisory,
                   "SECURITY: unencrypted and unauthenticated diagnostic traffic") == 0);
     assert(flow->decode_history_count == 1U);
     assert(strstr(flow->decode_history[0].text, "SECURITY:") == NULL);
 
-    sn_flow_table_set_payload_inspection(&table, true);
-    assert(sn_flow_table_update(&table, &packet, 2U, &flow) == SN_FLOW_UPDATED);
+    sn_flow_table_set_payload_inspection(table, true);
+    assert(sn_flow_table_update(table, &packet, 2U, &flow) == SN_FLOW_UPDATED);
     size_t latest = (flow->icmp_history_next + SN_FLOW_ICMP_HISTORY_CAPACITY - 1U) %
                     SN_FLOW_ICMP_HISTORY_CAPACITY;
     assert(flow->icmp_history_count == 1U);
@@ -270,7 +273,7 @@ static void test_icmp_payload_requires_opt_in_and_is_bounded(void)
                   128U) == 0);
 
     packet.payload_length = sizeof(payload);
-    assert(sn_flow_table_update(&table, &packet, 3U, &flow) == SN_FLOW_UPDATED);
+    assert(sn_flow_table_update(table, &packet, 3U, &flow) == SN_FLOW_UPDATED);
     latest = (flow->icmp_history_next + SN_FLOW_ICMP_HISTORY_CAPACITY - 1U) %
              SN_FLOW_ICMP_HISTORY_CAPACITY;
     assert(flow->icmp_history[latest].payload_length == SN_FLOW_ICMP_SAMPLE_CAPACITY);
@@ -283,7 +286,7 @@ static void test_icmp_payload_requires_opt_in_and_is_bounded(void)
     packet.source_ipv4[3] = 2U;
     packet.destination_ipv4[3] = 1U;
     packet.icmp_sequence = 8U;
-    assert(sn_flow_table_update(&table, &packet, 4U, &flow) == SN_FLOW_UPDATED);
+    assert(sn_flow_table_update(table, &packet, 4U, &flow) == SN_FLOW_UPDATED);
     latest = (flow->icmp_history_next + SN_FLOW_ICMP_HISTORY_CAPACITY - 1U) %
              SN_FLOW_ICMP_HISTORY_CAPACITY;
     assert(flow->icmp_history_count == 3U);
@@ -291,7 +294,7 @@ static void test_icmp_payload_requires_opt_in_and_is_bounded(void)
     assert(flow->icmp_history[latest].direction == 1U);
     assert(flow->icmp_history[latest].sequence == 8U);
 
-    sn_flow_table_set_payload_inspection(&table, false);
+    sn_flow_table_set_payload_inspection(table, false);
     assert(flow->icmp_history_count == 0U);
     for (size_t sample = 0U; sample < SN_FLOW_ICMP_HISTORY_CAPACITY; ++sample) {
         assert(flow->icmp_history[sample].payload_length == 0U);
@@ -303,7 +306,7 @@ static void test_icmp_payload_requires_opt_in_and_is_bounded(void)
 
 static void test_icmp_history_keeps_recent_samples_in_order(void)
 {
-    struct sn_flow_table table;
+    struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
     struct sn_packet_view packet = {0};
     const struct sn_flow *flow = NULL;
     uint8_t transport[8] = {8U, 0U, 0U, 0U, 0U, 9U, 0U, 0U};
@@ -323,13 +326,13 @@ static void test_icmp_history_keeps_recent_samples_in_order(void)
     packet.payload = &payload;
     packet.payload_length = 1U;
 
-    sn_flow_table_init(&table, UINT64_MAX);
-    sn_flow_table_set_payload_inspection(&table, true);
+    sn_flow_table_init(table, UINT64_MAX);
+    sn_flow_table_set_payload_inspection(table, true);
     for (uint16_t sequence = 1U; sequence <= SN_FLOW_ICMP_HISTORY_CAPACITY + 4U; ++sequence) {
         packet.icmp_sequence = sequence;
         transport[6] = (uint8_t)(sequence >> 8);
         transport[7] = (uint8_t)sequence;
-        assert(sn_flow_table_update(&table, &packet, sequence, &flow) ==
+        assert(sn_flow_table_update(table, &packet, sequence, &flow) ==
                (sequence == 1U ? SN_FLOW_CREATED : SN_FLOW_UPDATED));
     }
 
@@ -347,7 +350,7 @@ static void test_icmp_history_keeps_recent_samples_in_order(void)
 
 static void test_protocol_decode_history_is_bounded_metadata(void)
 {
-    struct sn_flow_table table;
+    struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
     struct sn_packet_view packet = {0};
     const struct sn_flow *flow = NULL;
     uint8_t igmp[8] = {0x16U, 0U, 0U, 0U, 239U, 1U, 2U, 3U};
@@ -362,12 +365,12 @@ static void test_protocol_decode_history_is_bounded_metadata(void)
     packet.transport_length = sizeof(igmp);
     packet.transport_header_present = true;
 
-    sn_flow_table_init(&table, UINT64_MAX);
-    assert(!table.inspect_payloads);
+    sn_flow_table_init(table, UINT64_MAX);
+    assert(!table->inspect_payloads);
     for (uint64_t sequence = 0U;
          sequence < SN_FLOW_DEFAULT_DECODE_HISTORY_CAPACITY + 4U; ++sequence) {
         igmp[7] = (uint8_t)sequence;
-        assert(sn_flow_table_update(&table, &packet, sequence + 1U, &flow) ==
+        assert(sn_flow_table_update(table, &packet, sequence + 1U, &flow) ==
                (sequence == 0U ? SN_FLOW_CREATED : SN_FLOW_UPDATED));
     }
     assert(flow->decode_history_count == SN_FLOW_DEFAULT_DECODE_HISTORY_CAPACITY);
@@ -381,12 +384,12 @@ static void test_protocol_decode_history_is_bounded_metadata(void)
 
 static void test_dns_queries_share_a_long_lived_session(void)
 {
-    struct sn_flow_table table;
+    struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
     const struct sn_flow *flow = NULL;
     struct packet_fixture packet;
     const uint64_t minute_ns = 60000000000ULL;
 
-    sn_flow_table_init(&table, 0U);
+    sn_flow_table_init(table, 0U);
     for (uint16_t identifier = 1U; identifier <= 40U; ++identifier) {
         uint64_t packet_time_ns = identifier == 1U ? 1000000000ULL :
             identifier == 2U ? 120000000000ULL :
@@ -396,7 +399,7 @@ static void test_dns_queries_share_a_long_lived_session(void)
                                  (uint16_t)(53000U + identifier),
                                  53U, 53U, identifier);
         bind_packet_buffer(&packet);
-        assert(sn_flow_table_update(&table, &packet.view, packet_time_ns,
+        assert(sn_flow_table_update(table, &packet.view, packet_time_ns,
                                     &flow) ==
                (identifier == 1U ? SN_FLOW_CREATED : SN_FLOW_UPDATED));
         assert(flow != NULL && flow->dns_session);
@@ -404,12 +407,12 @@ static void test_dns_queries_share_a_long_lived_session(void)
         packet = make_dns_packet(true, 53U, 53U, 1U,
                                  (uint16_t)(53000U + identifier), identifier);
         bind_packet_buffer(&packet);
-        assert(sn_flow_table_update(&table, &packet.view,
+        assert(sn_flow_table_update(table, &packet.view,
                                     packet_time_ns + 1000000ULL,
                                     &flow) == SN_FLOW_UPDATED);
     }
 
-    assert(sn_flow_table_count(&table) == 1U);
+    assert(sn_flow_table_count(table) == 1U);
     assert(flow->endpoints[0].ipv4[3] == 1U);
     assert(flow->endpoints[0].port == 0U);
     assert(flow->endpoints[1].ipv4[3] == 53U);
@@ -426,10 +429,96 @@ static void test_dns_queries_share_a_long_lived_session(void)
 
     packet = make_dns_packet(false, 1U, 53100U, 53U, 53U, 0x1234U);
     bind_packet_buffer(&packet);
-    assert(sn_flow_table_update(&table, &packet.view,
+    assert(sn_flow_table_update(table, &packet.view,
                                 flow->last_seen_ns + 5U * minute_ns,
                                 &flow) == SN_FLOW_CREATED);
-    assert(sn_flow_table_count(&table) == 1U);
+    assert(sn_flow_table_count(table) == 1U);
+}
+
+static void test_local_icmp_echoes_share_one_session(void)
+{
+    struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
+    struct sn_packet_view request = {0};
+    struct sn_packet_view reply = {0};
+    struct sn_packet_view inbound = {0};
+    const struct sn_flow *flow = NULL;
+    uint8_t request_header[8] = {8U, 0U, 0U, 0U, 0U, 1U, 0U, 1U};
+    uint8_t reply_header[8] = {0U, 0U, 0U, 0U, 0U, 1U, 0U, 1U};
+    uint8_t local[4] = {192U, 0U, 2U, 1U};
+
+    request.protocol = 1U;
+    request.icmp_type = 8U;
+    request.ipv4_total_length = 28U;
+    memcpy(request.source_ipv4, local, 4U);
+    request.destination_ipv4[0] = 198U;
+    request.destination_ipv4[1] = 51U;
+    request.destination_ipv4[2] = 100U;
+    request.transport = request_header;
+    request.transport_length = sizeof(request_header);
+    request.transport_header_present = true;
+    reply = request;
+    reply.icmp_type = 0U;
+    reply.transport = reply_header;
+    reply_header[6] = request_header[6];
+    reply_header[7] = request_header[7];
+
+    sn_flow_table_init(table, UINT64_MAX);
+    sn_flow_table_set_local_ipv4(table, local);
+    for (uint8_t target = 10U; target <= 12U; ++target) {
+        request.destination_ipv4[3] = target;
+        assert(sn_flow_table_update(table, &request, target, &flow) ==
+               (target == 10U ? SN_FLOW_CREATED : SN_FLOW_UPDATED));
+        assert(flow != NULL && flow->icmp_echo_session);
+    }
+    for (uint8_t target = 10U; target <= 12U; ++target) {
+        reply.source_ipv4[0] = 198U;
+        reply.source_ipv4[1] = 51U;
+        reply.source_ipv4[2] = 100U;
+        reply.source_ipv4[3] = target;
+        memcpy(reply.destination_ipv4, local, 4U);
+        assert(sn_flow_table_update(table, &reply, 100U + target, &flow) == SN_FLOW_UPDATED);
+    }
+    assert(sn_flow_table_count(table) == 1U);
+    assert(flow->packets[0] == 3U && flow->packets[1] == 3U);
+    assert(flow->decode_history_count == 6U);
+    assert(strstr(sn_flow_decode_history_at(flow, 0U)->text,
+                  "192.0.2.1 -> 198.51.100.10") != NULL);
+    assert(strstr(sn_flow_decode_history_at(flow, 5U)->text,
+                  "198.51.100.12 -> 192.0.2.1") != NULL);
+    assert(memcmp(flow->endpoints[0].ipv4, local, 4U) == 0);
+    assert(flow->endpoints[1].ipv4[0] == 0U && flow->endpoints[1].ipv4[3] == 0U);
+
+    inbound = request;
+    inbound.destination_ipv4[0] = 192U;
+    inbound.destination_ipv4[1] = 0U;
+    inbound.destination_ipv4[2] = 2U;
+    memcpy(inbound.source_ipv4, (uint8_t[4]){198U, 51U, 100U, 20U}, 4U);
+    inbound.destination_ipv4[3] = 1U;
+    assert(sn_flow_table_update(table, &inbound, 200U, &flow) == SN_FLOW_CREATED);
+    assert(!flow->icmp_echo_session);
+    assert(sn_flow_table_count(table) == 2U);
+}
+
+static void test_nemesiis_detection_is_config_gated(void)
+{
+    static const char request[] =
+        "GET /NEMESIIS-RCE:X-NemesIIS:MachineName HTTP/1.1\r\nHost: iis.test\r\n\r\n";
+    struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
+    struct packet_fixture packet = make_tcp_packet(1U, 40000U, 10U, 80U, 140U);
+    const struct sn_flow *flow = NULL;
+
+    packet.view.transport = packet.transport;memcpy(packet.payload, request, sizeof(request) - 1U);
+    packet.view.payload = packet.payload;
+    packet.view.payload_length = sizeof(request) - 1U;
+    sn_flow_table_init(table, SN_FLOW_DEFAULT_IDLE_TIMEOUT_NS);
+    assert(sn_flow_table_update(table, &packet.view, 1000U, &flow) == SN_FLOW_CREATED);
+    assert(flow != NULL && flow->nemesiis_confidence == SN_NEMESIIS_NONE);
+
+    sn_flow_table_set_nemesiis_detection(table, true);
+    assert(sn_flow_table_update(table, &packet.view, 2000U, &flow) == SN_FLOW_UPDATED);
+    assert(flow->nemesiis_confidence == SN_NEMESIIS_ATTEMPT);
+    assert((flow->nemesiis_evidence & SN_NEMESIIS_EVIDENCE_PUBLIC_POC) != 0U);
+    assert(strstr(flow->security_advisory, "CVE-2026-142748 attempt") != NULL);
 }
 
 int main(void)
@@ -445,6 +534,8 @@ int main(void)
     test_icmp_history_keeps_recent_samples_in_order();
     test_protocol_decode_history_is_bounded_metadata();
     test_dns_queries_share_a_long_lived_session();
+    test_local_icmp_echoes_share_one_session();
+    test_nemesiis_detection_is_config_gated();
     puts("flow tests passed");
     return 0;
 }

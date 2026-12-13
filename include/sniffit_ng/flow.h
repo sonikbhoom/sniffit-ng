@@ -3,6 +3,7 @@
 
 #include "sniffit_ng/packet.h"
 #include "sniffit_ng/protocol_decode.h"
+#include "sniffit_ng/detection_nemesiis.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -35,7 +36,12 @@ struct sn_icmp_echo_sample {
 struct sn_flow {
     bool active;
     bool dns_session;
+    bool icmp_echo_session;
     bool tcp_syn_only_no_payload;
+    bool tcp_payload_seen;
+    uint32_t scan_kinds;
+    enum sn_nemesiis_confidence nemesiis_confidence;
+    unsigned int nemesiis_evidence;
     uint8_t protocol;
     struct sn_flow_endpoint endpoints[2];
     uint64_t packets[2];
@@ -56,6 +62,10 @@ struct sn_flow_table {
     bool inspect_payloads;
     bool show_raw_flows;
     bool tainted_extensions;
+    bool scan_decode;
+    bool nemesiis_detection;
+    bool local_ipv4_known;
+    uint8_t local_ipv4[4];
     enum sn_decoder_mode decoder_modes[SN_DECODER_MODULE_COUNT];
 };
 
@@ -71,11 +81,18 @@ void sn_flow_table_init(struct sn_flow_table *table, uint64_t idle_timeout_ns);
 
 void sn_flow_table_set_payload_inspection(struct sn_flow_table *table, bool enabled);
 
+void sn_flow_table_set_local_ipv4(struct sn_flow_table *table,
+                                  const uint8_t ipv4[4]);
+
 void sn_flow_table_set_decode_options(struct sn_flow_table *table,
                                       bool show_raw_flows,
                                       bool tainted_extensions,
                                       const enum sn_decoder_mode modes[
                                           SN_DECODER_MODULE_COUNT]);
+
+/* Replaces protocol decode text with scan header decode for scan-classified packets. */
+void sn_flow_table_set_scan_decode(struct sn_flow_table *table, bool enabled);
+void sn_flow_table_set_nemesiis_detection(struct sn_flow_table *table, bool enabled);
 
 enum sn_flow_update_result sn_flow_table_update(
     struct sn_flow_table *table,

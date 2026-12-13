@@ -167,6 +167,7 @@ void sn_config_init(struct sn_app_config *config)
 {
     if (config != NULL) {
         *config = (struct sn_app_config){0};
+        config->startup_delay_ms = 4000U;
         config->ui_priority_ports[0] =
             (struct sn_ui_priority_port){.protocol = 6U, .port = 22U};
         config->ui_priority_ports[1] =
@@ -188,14 +189,26 @@ bool sn_config_validate_inspection_options(
         set_error(error_buffer, error_buffer_size, "missing configuration", 0U);
         return false;
     }
-    if (config->inspect_payloads && !config->payload_display_acknowledged) {
+    if ((config->inspect_payloads || config->full_decode ||
+         config->mdns_full_decode || config->scan_full_decode ||
+         config->cve_2026_142748_detection) && !config->decode_acknowledged) {
         set_error(error_buffer, error_buffer_size,
-                  "inspect_payloads requires the active ethical acknowledgment comment", 0U);
+                  "detailed built-in decoding, payload display, packet bytes, and CVE request inspection require the active decode acknowledgment comment",
+                  0U);
         return false;
     }
-    if (config->full_decode && !config->full_decode_acknowledged) {
+    for (size_t index = 0U; index < SN_DECODER_MODULE_COUNT; ++index) {
+        if (config->decoder_modes[index] == SN_DECODER_RAW &&
+            !config->decode_acknowledged) {
+            set_error(error_buffer, error_buffer_size,
+                      "raw decoder modes require the active decode acknowledgment comment",
+                      0U);
+            return false;
+        }
+    }
+    if (config->tainted_extensions && !config->external_plugins_acknowledged) {
         set_error(error_buffer, error_buffer_size,
-                  "full_decode requires the active sensitive-data acknowledgment comment",
+                  "tainted_extensions requires the active external plugin acknowledgment comment",
                   0U);
         return false;
     }
@@ -214,13 +227,19 @@ bool sn_config_load_file(const char *path,
     char line[CONFIG_LINE_CAPACITY];
     size_t line_number = 0U;
     bool inspect_setting_seen = false;
+    bool startup_delay_seen = false;
+    bool startup_wait_seen = false;
     bool full_decode_setting_seen = false;
+    bool mdns_full_decode_setting_seen = false;
+    bool scan_full_decode_setting_seen = false;
+    bool cve_detection_setting_seen = false;
     bool external_address_setting_seen = false;
     bool raw_flows_setting_seen = false;
     bool tainted_extensions_setting_seen = false;
     bool ui_priority_setting_seen = false;
     bool hide_protocol_setting_seen = false;
     bool priority_log_setting_seen = false;
+    bool cve_detection_log_setting_seen = false;
     bool priority_log_max_mb_seen = false;
     bool priority_log_keep_seen = false;
     bool decoder_setting_seen[SN_DECODER_MODULE_COUNT] = {false};
@@ -251,12 +270,12 @@ bool sn_config_load_file(const char *path,
         if (text[0] == '\0') {
             continue;
         }
-        if (strcmp(text, SN_CONFIG_PAYLOAD_ACK_COMMENT) == 0) {
-            config->payload_display_acknowledged = true;
+        if (strcmp(text, SN_CONFIG_DECODE_ACK_COMMENT) == 0) {
+            config->decode_acknowledged = true;
             continue;
         }
-        if (strcmp(text, SN_CONFIG_FULL_DECODE_ACK_COMMENT) == 0) {
-            config->full_decode_acknowledged = true;
+        if (strcmp(text, SN_CONFIG_PLUGIN_ACK_COMMENT) == 0) {
+            config->external_plugins_acknowledged = true;
             continue;
         }
         if (text[0] == '#') {
@@ -272,7 +291,31 @@ bool sn_config_load_file(const char *path,
         {
             char *key = trim(text);
             char *value = trim(equals + 1);
-            if (strcmp(key, "inspect_payloads") == 0 && !inspect_setting_seen) {
+            if (strcmp(key, "startup_delay_ms") == 0 && !startup_delay_seen) {
+                char *end = NULL;
+                unsigned long delay = strtoul(value, &end, 10);
+
+                startup_delay_seen = true;
+                if (value[0] < '0' || value[0] > '9' || *end != '\0' || delay > 60000UL) {
+                    fclose(stream);
+                    set_error(error_buffer, error_buffer_size,
+                              "startup_delay_ms must be 0-60000", line_number);
+                    return false;
+                }
+                config->startup_delay_ms = (unsigned int)delay;
+            } else if (strcmp(key, "startup_wait_for_space") == 0 && !startup_wait_seen) {
+                startup_wait_seen = true;
+                if (strcmp(value, "true") == 0) {
+                    config->startup_wait_for_space = true;
+                } else if (strcmp(value, "false") == 0) {
+                    config->startup_wait_for_space = false;
+                } else {
+                    fclose(stream);
+                    set_error(error_buffer, error_buffer_size,
+                              "startup_wait_for_space must be true or false", line_number);
+                    return false;
+                }
+            } else if (strcmp(key, "inspect_payloads") == 0 && !inspect_setting_seen) {
                 inspect_setting_seen = true;
                 if (strcmp(value, "true") == 0) {
                     config->inspect_payloads = true;
@@ -295,6 +338,44 @@ bool sn_config_load_file(const char *path,
                     fclose(stream);
                     set_error(error_buffer, error_buffer_size,
                               "full_decode must be true or false", line_number);
+                    return false;
+                }
+            } else if (strcmp(key, "mdns_full_decode") == 0 && !mdns_full_decode_setting_seen) {
+                mdns_full_decode_setting_seen = true;
+                if (strcmp(value, "true") == 0) {
+                    config->mdns_full_decode = true;
+                } else if (strcmp(value, "false") == 0) {
+                    config->mdns_full_decode = false;
+                } else {
+                    fclose(stream);
+                    set_error(error_buffer, error_buffer_size,
+                              "mdns_full_decode must be true or false", line_number);
+                    return false;
+                }
+            } else if (strcmp(key, "scan_full_decode") == 0 && !scan_full_decode_setting_seen) {
+                scan_full_decode_setting_seen = true;
+                if (strcmp(value, "true") == 0) {
+                    config->scan_full_decode = true;
+                } else if (strcmp(value, "false") == 0) {
+                    config->scan_full_decode = false;
+                } else {
+                    fclose(stream);
+                    set_error(error_buffer, error_buffer_size,
+                              "scan_full_decode must be true or false", line_number);
+                    return false;
+                }
+            } else if (strcmp(key, "enable_cve_2026_142748_detection") == 0 &&
+                       !cve_detection_setting_seen) {
+                cve_detection_setting_seen = true;
+                if (strcmp(value, "true") == 0) {
+                    config->cve_2026_142748_detection = true;
+                } else if (strcmp(value, "false") == 0) {
+                    config->cve_2026_142748_detection = false;
+                } else {
+                    fclose(stream);
+                    set_error(error_buffer, error_buffer_size,
+                              "enable_cve_2026_142748_detection must be true or false",
+                              line_number);
                     return false;
                 }
             } else if (strcmp(key, "resolve_external_addr") == 0 &&
@@ -359,6 +440,19 @@ bool sn_config_load_file(const char *path,
                 }
                 (void)snprintf(config->priority_log_path,
                                sizeof(config->priority_log_path), "%s", value);
+            } else if (strcmp(key, "cve_detection_log") == 0 &&
+                       !cve_detection_log_setting_seen) {
+                cve_detection_log_setting_seen = true;
+                if (value[0] != '\0' &&
+                    (value[0] != '/' || strlen(value) >= SN_PRIORITY_LOG_PATH_CAPACITY)) {
+                    fclose(stream);
+                    set_error(error_buffer, error_buffer_size,
+                              "cve_detection_log must be empty or an absolute path",
+                              line_number);
+                    return false;
+                }
+                (void)snprintf(config->cve_detection_log_path,
+                               sizeof(config->cve_detection_log_path), "%s", value);
             } else if (strcmp(key, "priority_log_max_mb") == 0 &&
                        !priority_log_max_mb_seen) {
                 char *end = NULL;

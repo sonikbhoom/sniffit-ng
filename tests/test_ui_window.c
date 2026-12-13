@@ -1,6 +1,9 @@
 #include "sniffit_ng/ui_window.h"
+#include "sniffit_ng/scan_classify.h"
 
+#include <arpa/inet.h>
 #include <assert.h>
+#include <netdb.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -64,10 +67,33 @@ static void test_flow_order_is_deterministic(void)
 
 static void test_service_hints_are_protocol_specific(void)
 {
+    char service[40];
+    const struct servent *system_service;
     assert(strcmp(sn_ui_port_service_name(6U, 22U), "SSH") == 0);
     assert(strcmp(sn_ui_port_service_name(17U, 53U), "DNS") == 0);
+    assert(strcmp(sn_ui_port_service_name(17U, 1900U), "SSDP") == 0);
+    assert(strcmp(sn_ui_port_service_name(17U, 5353U), "mDNS") == 0);
+    assert(sn_ui_port_service_name(17U, 58494U) == NULL);
+    assert(sn_ui_port_service_name(6U, 1900U) == NULL);
     assert(sn_ui_port_service_name(17U, 22U) == NULL);
     assert(sn_ui_port_service_name(1U, 80U) == NULL);
+    assert(sn_ui_resolve_service_name(17U, 5353U, service, sizeof(service)));
+    assert(strcmp(service, "mDNS") == 0);
+    assert(!sn_ui_resolve_service_name(1U, 80U, service, sizeof(service)));
+    assert(!sn_ui_resolve_service_name(17U, 5353U, service, 2U));
+
+    system_service = getservbyport(htons(119U), "tcp");
+    if (system_service != NULL && system_service->s_name != NULL) {
+        char expected[sizeof(service)];
+        int length = snprintf(expected, sizeof(expected), "%s", system_service->s_name);
+
+        if (length > 0 && (size_t)length < sizeof(expected)) {
+            assert(sn_ui_resolve_service_name(6U, 119U, service, sizeof(service)));
+            assert(strcmp(service, expected) == 0);
+            assert(sn_ui_resolve_service_name(17U, 5353U, expected, sizeof(expected)));
+            assert(strcmp(expected, "mDNS") == 0 && strcmp(service, "mDNS") != 0);
+        }
+    }
 }
 
 static void test_hidden_protocols_yield_to_explicit_selection(void)
@@ -114,6 +140,12 @@ static void test_flow_filter_direction_semantics(void)
     filter.protocol_enabled = true;
     filter.protocol = 6U;
     assert(sn_ui_flow_matches(&flow, &filter));
+    filter.protocol_port_first = filter.protocol_port_last = 179U;
+    assert(!sn_ui_flow_matches(&flow, &filter));
+    flow.endpoints[0].port = 179U;
+    assert(sn_ui_flow_matches(&flow, &filter));
+    flow.endpoints[0].port = 1234U;
+    filter.protocol_port_first = filter.protocol_port_last = 0U;
     filter.protocol = 17U;
     assert(!sn_ui_flow_matches(&flow, &filter));
     filter.protocol_enabled = false;
@@ -138,6 +170,56 @@ static void test_flow_filter_direction_semantics(void)
     assert(!sn_ui_flow_matches(&flow, &filter));
     assert(!sn_ui_flow_matches(NULL, &filter));
     assert(!sn_ui_flow_matches(&flow, NULL));
+}
+
+static void test_service_profiles_select_expected_flows(void)
+{
+    struct sn_flow flow = {0};
+    struct sn_ui_flow_filter filter = {.service_profile = SN_UI_SERVICE_DNS};
+
+    flow.protocol = 17U;
+    flow.endpoints[0].port = 52341U;
+    flow.endpoints[1].port = 53U;
+    assert(sn_ui_flow_matches(&flow, &filter));
+
+    flow.endpoints[1].port = 5353U;
+    assert(sn_ui_flow_matches(&flow, &filter));
+    flow.protocol = 6U;
+    flow.endpoints[1].port = 5353U;
+    assert(!sn_ui_flow_matches(&flow, &filter));
+    flow.protocol = 17U;
+    flow.endpoints[1].port = 1900U;
+    assert(!sn_ui_flow_matches(&flow, &filter));
+
+    filter.service_profile = SN_UI_SERVICE_LAN;
+    assert(sn_ui_flow_matches(&flow, &filter));
+    filter.service_profile = SN_UI_SERVICE_ROUTING;
+    assert(!sn_ui_flow_matches(&flow, &filter));
+    flow.protocol = 6U;
+    flow.endpoints[1].port = 179U;
+    assert(sn_ui_flow_matches(&flow, &filter));
+
+    filter.service_profile = SN_UI_SERVICE_GENERAL;
+    flow.protocol = 99U;
+    flow.endpoints[1].port = 65000U;
+    assert(sn_ui_flow_matches(&flow, &filter));
+
+    filter.service_profile = SN_UI_SERVICE_SCAN;
+    assert(!sn_ui_flow_matches(&flow, &filter));
+    flow.scan_kinds = sn_scan_kind_bit(SN_SCAN_TCP_SYN);
+    assert(sn_ui_flow_matches(&flow, &filter));
+    flow.tcp_payload_seen = true;
+    assert(!sn_ui_flow_matches(&flow, &filter));
+    flow.scan_kinds |= sn_scan_kind_bit(SN_SCAN_TCP_XMAS);
+    assert(sn_ui_flow_matches(&flow, &filter));
+    flow = (struct sn_flow){.protocol = 1U,
+                            .scan_kinds = sn_scan_kind_bit(SN_SCAN_ICMP_ECHO_REQUEST)};
+    filter.hidden_protocols[0] = 1U;
+    filter.hidden_protocol_count = 1U;
+    assert(sn_ui_flow_matches(&flow, &filter));
+    filter.hidden_protocol_count = 0U;
+
+    assert(strcmp(sn_ui_service_profile_name(SN_UI_SERVICE_DNS), "DNS / mDNS") == 0);
 }
 
 static void test_configured_priority_flows_are_red_and_sorted_by_volume(void)
@@ -211,6 +293,7 @@ static void test_detail_navigation_and_dismissal(void)
 
 int main(void)
 {
+    test_service_profiles_select_expected_flows();
     test_selection_scrolls_down_and_up();
     test_resize_clamps_window();
     test_empty_and_out_of_range_inputs();

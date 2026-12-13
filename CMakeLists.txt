@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(sniffit_ng VERSION 0.1.4 LANGUAGES C)
+project(sniffit_ng VERSION 0.1.7 LANGUAGES C)
 
 include(GNUInstallDirs)
 
@@ -12,6 +12,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(PCAP REQUIRED IMPORTED_TARGET libpcap)
 pkg_check_modules(NCURSESW REQUIRED IMPORTED_TARGET ncursesw)
 pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
+pkg_check_modules(SQLITE3 REQUIRED IMPORTED_TARGET sqlite3>=3.31)
 option(SNIFFIT_NG_ENABLE_SANITIZERS "Build with AddressSanitizer and UBSan" OFF)
 option(SNIFFIT_NG_BUILD_PACKET_FUZZER "Build the Clang/libFuzzer Ethernet/SLL packet parser target" OFF)
 set(SNIFFIT_NG_CUSTOM_HTTP_DECODER_SOURCE "" CACHE FILEPATH
@@ -50,6 +51,7 @@ add_library(sniffit_decode STATIC
     src/decode_ssh.c
     src/decode_http.c
     src/decode_udp.c
+    src/decode_ssdp.c
     src/decode_igmp.c
     src/decode_snmp.c
     src/decode_vrrp.c
@@ -99,9 +101,22 @@ endif()
 target_include_directories(sniffit_decode PUBLIC include PRIVATE src)
 target_link_libraries(sniffit_decode PUBLIC sniffit_packet sniffit_decoder_modes)
 
+add_library(sniffit_scan STATIC src/scan_classify.c)
+target_include_directories(sniffit_scan PUBLIC include)
+target_link_libraries(sniffit_scan PUBLIC sniffit_packet)
+
+add_library(sniffit_detection_nemesiis STATIC src/detection_nemesiis.c)
+target_include_directories(sniffit_detection_nemesiis PUBLIC include)
+target_link_libraries(sniffit_detection_nemesiis PUBLIC sniffit_packet)
+
+add_library(sniffit_detection_log STATIC src/detection_log.c)
+target_include_directories(sniffit_detection_log PUBLIC include)
+target_link_libraries(sniffit_detection_log PUBLIC sniffit_detection_nemesiis sniffit_capture)
+target_compile_definitions(sniffit_detection_log PRIVATE _DEFAULT_SOURCE)
+
 add_library(sniffit_flow STATIC src/flow.c)
 target_include_directories(sniffit_flow PUBLIC include)
-target_link_libraries(sniffit_flow PUBLIC sniffit_packet sniffit_decode)
+target_link_libraries(sniffit_flow PUBLIC sniffit_packet sniffit_decode sniffit_scan sniffit_detection_nemesiis)
 
 add_library(sniffit_capture STATIC src/capture.c)
 target_include_directories(sniffit_capture PUBLIC include)
@@ -115,7 +130,7 @@ target_compile_definitions(sniffit_pcap_writer PRIVATE _DEFAULT_SOURCE)
 
 add_library(sniffit_arp STATIC
     src/arp_state.c src/arp_log.c src/arp_rotation.c src/arp_config.c src/arp_replay.c src/arp_analysis.c
-    src/arp_view.c
+    src/arp_view.c src/arp_vendor.c
 )
 target_include_directories(sniffit_arp PUBLIC include)
 target_link_libraries(sniffit_arp PUBLIC sniffit_decode sniffit_capture sniffit_pcap_writer)
@@ -141,6 +156,11 @@ target_compile_definitions(sniffit_priority_log PRIVATE _DEFAULT_SOURCE)
 add_library(sniffit_privilege STATIC src/privilege.c)
 target_include_directories(sniffit_privilege PUBLIC include)
 
+add_library(sniffit_scan_db STATIC src/scan_db.c)
+target_include_directories(sniffit_scan_db PUBLIC include)
+target_link_libraries(sniffit_scan_db PUBLIC sniffit_scan sniffit_capture PkgConfig::SQLITE3)
+target_compile_definitions(sniffit_scan_db PRIVATE _DEFAULT_SOURCE)
+
 add_library(sniffit_network_info STATIC src/network_info.c)
 target_include_directories(sniffit_network_info PUBLIC include)
 target_compile_definitions(sniffit_network_info PRIVATE _DEFAULT_SOURCE)
@@ -150,17 +170,32 @@ add_library(sniffit_config STATIC src/config.c)
 target_include_directories(sniffit_config PUBLIC include)
 target_link_libraries(sniffit_config PUBLIC sniffit_decoder_modes)
 
-add_library(sniffit_ui STATIC src/ui.c)
+add_library(sniffit_ui STATIC src/ui.c src/ui_startup.c)
 target_include_directories(sniffit_ui PUBLIC include)
 target_sources(sniffit_ui PRIVATE src/ui_window.c src/icmp_payload_view.c)
-target_link_libraries(sniffit_ui PUBLIC sniffit_monitor sniffit_config PkgConfig::NCURSESW)
+target_link_libraries(sniffit_ui PUBLIC sniffit_monitor sniffit_config sniffit_scan PkgConfig::NCURSESW)
 
-add_executable(sniffit-ng src/main.c)
-target_compile_definitions(sniffit-ng PRIVATE SNIFFIT_NG_VERSION="${PROJECT_VERSION}")
-target_link_libraries(sniffit-ng PRIVATE
+set(SNIFFIT_NG_FRONTEND_LIBRARIES
     sniffit_ui sniffit_payload_log sniffit_priority_log sniffit_pcap_writer sniffit_privilege
-    sniffit_network_info sniffit_config sniffit_inspect
+    sniffit_network_info sniffit_config sniffit_inspect sniffit_detection_log
 )
+
+function(add_sniffit_ng_frontend target profile)
+    add_executable(${target} src/main.c)
+    target_compile_definitions(${target} PRIVATE
+        SNIFFIT_NG_VERSION="${PROJECT_VERSION}"
+        SNIFFIT_NG_SERVICE_PROFILE=${profile}
+    )
+    target_link_libraries(${target} PRIVATE ${SNIFFIT_NG_FRONTEND_LIBRARIES})
+endfunction()
+
+add_sniffit_ng_frontend(sniffit-ng SN_UI_SERVICE_GENERAL)
+add_sniffit_ng_frontend(sniffit-dns SN_UI_SERVICE_DNS)
+add_sniffit_ng_frontend(sniffit-lan SN_UI_SERVICE_LAN)
+add_sniffit_ng_frontend(sniffit-routing SN_UI_SERVICE_ROUTING)
+add_sniffit_ng_frontend(sniffit-scancap SN_UI_SERVICE_SCAN)
+target_compile_definitions(sniffit-scancap PRIVATE SNIFFIT_NG_SCAN_DATABASE=1)
+target_link_libraries(sniffit-scancap PRIVATE sniffit_scan_db)
 
 add_executable(arpwatch-ng-tui src/arp_main.c)
 target_link_libraries(arpwatch-ng-tui PRIVATE
@@ -168,14 +203,23 @@ target_link_libraries(arpwatch-ng-tui PRIVATE
 )
 
 # Both applications are part of the default build; this target names them explicitly.
-add_custom_target(apps DEPENDS sniffit-ng arpwatch-ng-tui)
+add_custom_target(apps DEPENDS
+    sniffit-ng sniffit-dns sniffit-lan sniffit-routing sniffit-scancap arpwatch-ng-tui
+)
 
-install(TARGETS sniffit-ng arpwatch-ng-tui
+install(TARGETS sniffit-ng sniffit-dns sniffit-lan sniffit-routing sniffit-scancap arpwatch-ng-tui
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 install(PROGRAMS scripts/sniffit-ng-scanmap.py
     DESTINATION ${CMAKE_INSTALL_BINDIR}
     RENAME sniffit-ng-scanmap
+)
+install(PROGRAMS scripts/sniffit-scancap-assemble.py
+    DESTINATION ${CMAKE_INSTALL_BINDIR}
+    RENAME sniffit-scancap-assemble
+)
+install(FILES scripts/scanmap-report.html scripts/scanmap-world.geojson
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/sniffit-ng
 )
 install(FILES README.md LICENSE
     DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/sniffit-ng
@@ -241,6 +285,18 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
         -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
     )
     target_compile_options(sniffit-ng PRIVATE
+        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
+    )
+    target_compile_options(sniffit-scancap PRIVATE
+        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
+    )
+    target_compile_options(sniffit_detection_nemesiis PRIVATE
+        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
+    )
+    target_compile_options(sniffit_detection_log PRIVATE
+        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
+    )
+    target_compile_options(sniffit_scan_db PRIVATE
         -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
     )
     target_compile_options(arpwatch-ng-tui PRIVATE
@@ -435,6 +491,7 @@ if(BUILD_TESTING)
 
     add_executable(test_ui_window tests/test_ui_window.c src/ui_window.c)
     target_include_directories(test_ui_window PRIVATE include)
+    target_link_libraries(test_ui_window PRIVATE sniffit_scan)
     if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(test_ui_window PRIVATE
             -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
@@ -446,6 +503,14 @@ if(BUILD_TESTING)
         find_library(UTIL_LIBRARY util)
         add_executable(test_ui_pty tests/test_ui_pty.c)
         target_link_libraries(test_ui_pty PRIVATE sniffit_ui ${UTIL_LIBRARY})
+        target_compile_definitions(test_ui_pty PRIVATE
+            GENERAL_CLI_PATH="$<TARGET_FILE:sniffit-ng>"
+            DNS_CLI_PATH="$<TARGET_FILE:sniffit-dns>"
+            LAN_CLI_PATH="$<TARGET_FILE:sniffit-lan>"
+            ROUTING_CLI_PATH="$<TARGET_FILE:sniffit-routing>"
+            SCANCAP_CLI_PATH="$<TARGET_FILE:sniffit-scancap>"
+        )
+        add_dependencies(test_ui_pty sniffit-ng sniffit-dns sniffit-lan sniffit-routing sniffit-scancap)
         if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
             target_compile_options(test_ui_pty PRIVATE
                 -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
@@ -483,6 +548,57 @@ if(BUILD_TESTING)
         )
     endif()
     add_test(NAME icmp_payload_view COMMAND test_icmp_payload_view)
+
+    add_executable(test_detection_log tests/test_detection_log.c)
+    target_link_libraries(test_detection_log PRIVATE sniffit_detection_log)
+    target_compile_definitions(test_detection_log PRIVATE _DEFAULT_SOURCE)
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(test_detection_log PRIVATE
+            -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
+        )
+    endif()
+    add_test(NAME detection_log COMMAND test_detection_log)
+
+    add_executable(test_detection_nemesiis tests/test_detection_nemesiis.c)
+    target_link_libraries(test_detection_nemesiis PRIVATE sniffit_detection_nemesiis)
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(test_detection_nemesiis PRIVATE
+            -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
+        )
+    endif()
+    add_test(NAME detection_nemesiis COMMAND test_detection_nemesiis)
+
+    add_executable(test_scan_classify tests/test_scan_classify.c)
+    target_link_libraries(test_scan_classify PRIVATE sniffit_monitor PkgConfig::PCAP)
+    target_compile_definitions(test_scan_classify PRIVATE _DEFAULT_SOURCE)
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(test_scan_classify PRIVATE
+            -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
+        )
+    endif()
+    add_test(NAME scan_classify COMMAND test_scan_classify)
+
+    add_executable(test_scan_db tests/test_scan_db.c)
+    target_link_libraries(test_scan_db PRIVATE sniffit_scan_db PkgConfig::SQLITE3)
+    target_compile_definitions(test_scan_db PRIVATE _DEFAULT_SOURCE)
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(test_scan_db PRIVATE
+            -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
+        )
+    endif()
+    add_test(NAME scan_db COMMAND test_scan_db ${CMAKE_CURRENT_BINARY_DIR}/scan-db-fixture)
+    set_tests_properties(scan_db PROPERTIES FIXTURES_SETUP scan_db_fixture)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME scancap_assemble
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/sniffit-scancap-assemble.py
+                --dir ${CMAKE_CURRENT_BINARY_DIR}/scan-db-fixture/scancap
+                --output ${CMAKE_CURRENT_BINARY_DIR}/scan-db-fixture/assembled.sqlite3
+                --force --report)
+        set_tests_properties(scancap_assemble PROPERTIES
+            FIXTURES_REQUIRED scan_db_fixture
+            PASS_REGULAR_EXPRESSION "fingerprint_change.*198\\.51\\.100\\.7")
+    endif()
+    add_test(NAME scancap_cli_version COMMAND sniffit-scancap --version)
 endif()
 
 if(BUILD_TESTING AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
@@ -495,7 +611,7 @@ if(BUILD_TESTING AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang" AND SNIFFIT_NG_ENABLE_SANITIZERS)
-    foreach(target sniffit_packet sniffit_decoder_modes sniffit_decode sniffit_flow sniffit_capture sniffit_pcap_writer sniffit_arp sniffit_arp_ui sniffit_monitor sniffit_payload_log sniffit_priority_log sniffit_privilege sniffit_network_info sniffit_config sniffit_ui sniffit-ng arpwatch-ng-tui test_priority_log test_ui_window test_ui_pty test_config test_network_info test_icmp_payload_view test_pcap_writer test_arp_capture_filter test_arp_ui_pty)
+    foreach(target sniffit_packet sniffit_decoder_modes sniffit_detection_nemesiis sniffit_detection_log sniffit_scan sniffit_scan_db sniffit_flow sniffit_capture sniffit_pcap_writer sniffit_arp sniffit_arp_ui sniffit_monitor sniffit_payload_log sniffit_priority_log sniffit_privilege sniffit_network_info sniffit_config sniffit_ui sniffit-ng sniffit-dns sniffit-lan sniffit-routing sniffit-scancap arpwatch-ng-tui test_priority_log test_ui_window test_ui_pty test_config test_network_info test_icmp_payload_view test_pcap_writer test_arp_capture_filter test_arp_ui_pty test_scan_classify test_scan_db test_detection_nemesiis test_detection_log)
         target_compile_options(${target} PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
         target_link_options(${target} PUBLIC -fsanitize=address,undefined)
     endforeach()
@@ -505,7 +621,7 @@ set(CPACK_PACKAGE_NAME "sniffit-ng")
 set(CPACK_PACKAGE_VENDOR "Sniffit NG contributors")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Defensive network protocol monitor")
 set(CPACK_PACKAGE_DESCRIPTION
-    "Sniffit NG is a privilege-reduced network monitor with bounded Ethernet/SLL IPv4 parsing and a curses flow viewer. The package also provides arpwatch-ng-tui, an ARP replay and live monitoring tool with logging.")
+    "Sniffit NG provides a general flow monitor and shared-core DNS, mDNS, LAN IPv4, routing, and scan-capture profiles, plus the separate arpwatch-ng-tui ARP monitor.")
 set(CPACK_PACKAGE_LICENSE "Apache-2.0")
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
 set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
@@ -524,7 +640,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Sniffit NG maintainers")
     set(CPACK_DEBIAN_PACKAGE_SECTION "net")
     set(CPACK_DEBIAN_PACKAGE_DEPENDS
-        "libc6, libncursesw6, libtinfo6, libpcap0.8 | libpcap0.8t64, libcurl4 | libcurl4t64, python3")
+        "libc6, libncursesw6, libtinfo6, libpcap0.8 | libpcap0.8t64, libcurl4 | libcurl4t64, libsqlite3-0, python3")
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 else()
     set(CPACK_GENERATOR "TGZ")
