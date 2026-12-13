@@ -137,6 +137,7 @@ static void seed_flows(struct sn_monitor *monitor)
 struct ui_poll_context {
     struct sn_monitor *monitor;
     int trigger_fd;
+    int acknowledgment_fd;
     bool injected;
     bool second_injected;
 };
@@ -182,6 +183,7 @@ static enum sn_ui_poll_result inject_new_flow(void *opaque, const char **status)
     if (context->second_injected) {
         if (read(context->trigger_fd, &trigger, 1U) == 1 && trigger == 'm') {
             inject_mdns(context->monitor);
+            assert(write(context->acknowledgment_fd, "m", 1U) == 1);
             return SN_UI_POLL_UPDATED;
         }
         return SN_UI_POLL_IDLE;
@@ -683,6 +685,7 @@ int main(void)
 {
     struct winsize terminal_size = {0};
     int trigger_pipe[2];
+    int acknowledgment_pipe[2];
     int master_fd;
     pid_t child;
     int child_status;
@@ -717,6 +720,7 @@ int main(void)
     terminal_size.ws_row = 45U;
     terminal_size.ws_col = 80U;
     assert(pipe(trigger_pipe) == 0);
+    assert(pipe(acknowledgment_pipe) == 0);
     assert(fcntl(trigger_pipe[0], F_SETFL, O_NONBLOCK) == 0);
     child = forkpty(&master_fd, NULL, NULL, &terminal_size);
     assert(child >= 0);
@@ -738,6 +742,7 @@ int main(void)
         };
 
         (void)close(trigger_pipe[1]);
+        (void)close(acknowledgment_pipe[0]);
         (void)setenv("TERM", "xterm-256color", 1);
         assert(sn_ui_startup_show(&startup) == SN_UI_STARTUP_READY);
         sn_monitor_init(&monitor, UINT64_MAX);
@@ -747,7 +752,8 @@ int main(void)
         seed_full_decode(&monitor);
         poll_context = (struct ui_poll_context){
             .monitor = &monitor,
-            .trigger_fd = trigger_pipe[0]
+            .trigger_fd = trigger_pipe[0],
+            .acknowledgment_fd = acknowledgment_pipe[1]
         };
         int result = sn_ui_run(&monitor, &network_info, false, false,
                        priority_ports,
@@ -760,6 +766,7 @@ int main(void)
     }
 
     (void)close(trigger_pipe[0]);
+    (void)close(acknowledgment_pipe[1]);
     assert(read_until(master_fd, output, sizeof(output), &output_length,
                       "Press Space to begin", 2000));
     assert(write(master_fd, " ", 1U) == 1);
@@ -933,6 +940,16 @@ int main(void)
     assert(write(master_fd, "q", 1U) == 1);
 
             assert(write(trigger_pipe[1], "m", 1U) == 1);
+            {
+                struct pollfd acknowledgment = {
+                    .fd = acknowledgment_pipe[0], .events = POLLIN
+                };
+                char acknowledged;
+
+                assert(poll(&acknowledgment, 1U, 3000) == 1);
+                assert(read(acknowledgment_pipe[0], &acknowledged, 1U) == 1);
+                assert(acknowledged == 'm');
+            }
             output[0] = '\0';
             output_length = 0U;
             assert(write(master_fd, "1", 1U) == 1);
@@ -965,6 +982,7 @@ int main(void)
     assert(WEXITSTATUS(child_status) == 0);
     assert(close(master_fd) == 0);
     assert(close(trigger_pipe[1]) == 0);
+    assert(close(acknowledgment_pipe[0]) == 0);
     assert(details_opened);
     assert(new_flow_visible_while_open);
     assert(details_followed_highlight);
