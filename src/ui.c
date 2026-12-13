@@ -102,7 +102,8 @@ static const char *flow_port_text(const struct sn_flow *flow,
                                   size_t endpoint_index,
                                   char buffer[6])
 {
-    if (flow->dns_session && flow->endpoints[endpoint_index].port == 0U) {
+    if ((flow->dns_session || flow->icmp_echo_session) &&
+        flow->endpoints[endpoint_index].port == 0U) {
         return "*";
     }
     (void)snprintf(buffer, 6U, "%u",
@@ -311,8 +312,12 @@ static void draw_screen(struct sn_monitor *monitor,
 
         (void)inet_ntop(AF_INET, flow->endpoints[0].ipv4,
                         endpoint_a, sizeof(endpoint_a));
-        (void)inet_ntop(AF_INET, flow->endpoints[1].ipv4,
-                        endpoint_b, sizeof(endpoint_b));
+        if (flow->icmp_echo_session) {
+            (void)snprintf(endpoint_b, sizeof(endpoint_b), "*");
+        } else {
+            (void)inet_ntop(AF_INET, flow->endpoints[1].ipv4,
+                            endpoint_b, sizeof(endpoint_b));
+        }
         attrset(session_attributes);
         mvprintw((int)row + 3, 0, "%-5s ", protocol_name(flow->protocol));
         attrset(row_attributes | (priority_flow ? priority_attributes :
@@ -476,6 +481,7 @@ static bool same_flow_identity(const struct sn_flow *left, const struct sn_flow 
 {
     return left->protocol == right->protocol &&
            left->dns_session == right->dns_session &&
+           left->icmp_echo_session == right->icmp_echo_session &&
            memcmp(left->endpoints[0].ipv4, right->endpoints[0].ipv4, 4U) == 0 &&
            left->endpoints[0].port == right->endpoints[0].port &&
            memcmp(left->endpoints[1].ipv4, right->endpoints[1].ipv4, 4U) == 0 &&
@@ -528,7 +534,8 @@ static void append_icmp_sample(WINDOW *history,
 
 static void append_hex_rows(WINDOW *history,
                             const uint8_t *bytes,
-                            size_t length)
+                            size_t length,
+                            bool with_ascii)
 {
     for (size_t offset = 0U; offset < length; offset += 16U) {
         size_t row_length = length - offset;
@@ -540,6 +547,18 @@ static void append_hex_rows(WINDOW *history,
         for (size_t index = 0U; index < row_length; ++index) {
             (void)wprintw(history, "%02x%s", bytes[offset + index],
                           index + 1U == row_length ? "" : " ");
+        }
+        if (with_ascii) {
+            for (size_t index = row_length; index < 16U; ++index) {
+                (void)waddstr(history, "   ");
+            }
+            (void)waddstr(history, "  |");
+            for (size_t index = 0U; index < row_length; ++index) {
+                uint8_t byte = bytes[offset + index];
+                (void)waddch(history, byte >= 0x20U && byte <= 0x7eU ?
+                                        (chtype)byte : (chtype)'.');
+            }
+            (void)waddstr(history, "|");
         }
         (void)waddch(history, '\n');
     }
@@ -799,20 +818,13 @@ static void append_full_decode_record(WINDOW *history,
                       "Capture truncated: %zu of %zu wire bytes were recorded.\n",
                       record->captured_length, record->wire_length);
     }
-    (void)waddstr(history, "Hex bytes include headers and payload; no ASCII rendering.\n");
-    for (size_t offset = 0U; offset < record->stored_length; offset += 16U) {
-        size_t row_length = record->stored_length - offset;
-
-        if (row_length > 16U) {
-            row_length = 16U;
-        }
-        (void)wprintw(history, "%04zx  ", offset);
-        for (size_t index = 0U; index < row_length; ++index) {
-            (void)wprintw(history, "%02x%s", record->bytes[offset + index],
-                          index + 1U == row_length ? "" : " ");
-        }
-        (void)waddch(history, '\n');
-    }
+    bool telnet_ascii = record->protocol == 6U &&
+                        (record->endpoints[0].port == 23U ||
+                         record->endpoints[1].port == 23U);
+    (void)waddstr(history, telnet_ascii ?
+        "Hex bytes include headers and payload; printable ASCII is shown at right.\n" :
+        "Hex bytes include headers and payload; no ASCII rendering.\n");
+    append_hex_rows(history, record->bytes, record->stored_length, telnet_ascii);
     (void)waddch(history, '\n');
 }
 
@@ -930,7 +942,7 @@ static void append_ssh_header_record(WINDOW *history,
     (void)waddstr(history,
                   "Hex bytes include link, IPv4, and TCP headers only; "
                   "SSH payload is not stored or displayed.\n");
-    append_hex_rows(history, record->bytes, record->stored_length);
+    append_hex_rows(history, record->bytes, record->stored_length, false);
     (void)waddch(history, '\n');
 }
 
@@ -1202,7 +1214,9 @@ static void draw_detail_contents(struct ui_detail_context *context,
     }
     (void)werase(panel);
     (void)box(panel, 0, 0);
-    if (context->monitor->flows.scan_decode && flow->scan_kinds != 0U) {
+    if (flow->icmp_echo_session) {
+        (void)mvwprintw(panel, 1, 2, "ICMP ECHO session | local host <-> ping targets");
+    } else if (context->monitor->flows.scan_decode && flow->scan_kinds != 0U) {
         char kinds[96];
 
         (void)sn_scan_format_kinds(flow->scan_kinds, kinds, sizeof(kinds));
@@ -1224,10 +1238,14 @@ static void draw_detail_contents(struct ui_detail_context *context,
                     flow->endpoints[0].ipv4[0], flow->endpoints[0].ipv4[1],
                     flow->endpoints[0].ipv4[2], flow->endpoints[0].ipv4[3],
                     flow_port_text(flow, 0U, endpoint_a_port));
-    (void)mvwprintw(panel, 3, 2, "B %u.%u.%u.%u:%s",
-                    flow->endpoints[1].ipv4[0], flow->endpoints[1].ipv4[1],
-                    flow->endpoints[1].ipv4[2], flow->endpoints[1].ipv4[3],
-                    flow_port_text(flow, 1U, endpoint_b_port));
+    if (flow->icmp_echo_session) {
+        (void)mvwprintw(panel, 3, 2, "B *:*");
+    } else {
+        (void)mvwprintw(panel, 3, 2, "B %u.%u.%u.%u:%s",
+                        flow->endpoints[1].ipv4[0], flow->endpoints[1].ipv4[1],
+                        flow->endpoints[1].ipv4[2], flow->endpoints[1].ipv4[3],
+                        flow_port_text(flow, 1U, endpoint_b_port));
+    }
     (void)mvwprintw(panel, 4, 2, "Services A/B: %s / %s",
                     service_a, service_b);
     (void)mvwprintw(panel, 5, 2, "Packets A>B/B>A: %llu/%llu",
@@ -1459,9 +1477,16 @@ static void show_details(struct ui_detail_context *context,
 
 static void reset_monitor(struct sn_monitor *monitor)
 {
+    bool local_ipv4_known = monitor->flows.local_ipv4_known;
+    uint8_t local_ipv4[4];
+
+    memcpy(local_ipv4, monitor->flows.local_ipv4, sizeof(local_ipv4));
     sn_monitor_clear_full_decode(monitor);
     sn_monitor_clear_ssh_header_view(monitor);
     sn_flow_table_init(&monitor->flows, monitor->flows.idle_timeout_ns);
+    if (local_ipv4_known) {
+        sn_flow_table_set_local_ipv4(&monitor->flows, local_ipv4);
+    }
     monitor->stats = (struct sn_monitor_stats){0};
     monitor->event_head = 0U;
     monitor->event_count = 0U;

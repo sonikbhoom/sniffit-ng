@@ -26,7 +26,7 @@ static void display_startup(const struct sn_ui_startup_options *options, bool co
         {"Payload inspection", "Sensitive payload data", options->payload_inspection},
         {"Telnet packet hex", "May expose credentials and private data", options->telnet_hex},
         {"mDNS packet hex", "May expose device and service names", options->mdns_hex},
-        {"Native extensions", "Trusted code; not sandboxed", options->tainted_extensions},
+        {"External plugins", "Trusted native code; may inspect packets", options->tainted_extensions},
         {"Payload logging", "Persistent sensitive payloads", options->payload_logging},
         {"Packet recording", "Persistent complete packets", options->pcap_recording},
         {"Priority port log", "Persistent address metadata", options->priority_logging},
@@ -35,6 +35,7 @@ static void display_startup(const struct sn_ui_startup_options *options, bool co
         {"Promiscuous capture", "May receive additional traffic", options->promiscuous_capture},
         {"Scan database", "Persistent claimed-source metadata, 30 days", options->scan_database},
         {"Scan packet hex", "Stores first 64 bytes; may include payload", options->scan_hex},
+        {"CVE-2026-142748 detection", "HTTP request-attempt detection; not RCE proof", options->cve_2026_142748_detection},
     };
     char program[48];
     const char *name = options->program != NULL ? options->program : "sniffit-ng";
@@ -76,7 +77,7 @@ static void display_startup(const struct sn_ui_startup_options *options, bool co
         }
     }
     (void)mvprintw(LINES - 1, 0, "[%c] %s", spinner,
-                   options->wait_for_space ? "Press Space to begin" : "Space starts now");
+                   options->wait_for_space ? "Press Space to begin" : "Press Space to skip");
     (void)refresh();
 }
 

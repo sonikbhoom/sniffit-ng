@@ -36,7 +36,7 @@ Use Sniffit NG only on systems and networks you own or have permission to monito
 - Press `5` to filter by `tcp`, `udp`, `icmp`, `igmp`, `vrrp`, `bgp`, `dhcp4`, `gre`, `ospf2`, or `all`. BGP and DHCPv4 match their transport ports; selecting them does not require each packet to contain a complete protocol message.
 - A terminal view with connection details, basic source/destination filters, and configurable TCP/UDP priority ports.
 - A shared startup checklist shows enabled and disabled capture, privacy and extension settings before the TUI starts.
-- Focused entry points share the same IPv4 capture, parser, flow and UI libraries: `sniffit-dns` shows DNS over TCP/UDP port 53 and mDNS over UDP/5353, `sniffit-lan` shows supported IPv4 LAN services (ICMP, IGMP, VRRP, DNS, DHCPv4, SSDP, and mDNS), and `sniffit-routing` shows BGP, GRE, and OSPFv2. `sniffit-scancap` shows scan-style probes and traceroute/echo traffic and keeps a 30-day SQLite history (see below). These profiles filter the displayed flows; they do not narrow capture or packet accounting. IPv6, including IPv6 mDNS, is not yet supported. `arpwatch-ng-tui` is a separate, low-level observer for seeing which local IPv4 peers are chatting via ARP; it is not intended to merge into the IP flow view.
+- Focused entry points share the same IPv4 capture, parser, flow and UI libraries: `sniffit-dns` shows DNS over TCP/UDP port 53 and mDNS over UDP/5353, `sniffit-lan` shows supported IPv4 LAN services (ICMP, IGMP, VRRP, DNS, DHCPv4, SSDP, and mDNS), and `sniffit-routing` shows BGP, GRE, and OSPFv2. `sniffit-scancap` shows scan-style probes and traceroute/echo traffic and keeps a 30-day SQLite history (see below). Version 0.1.7 also groups local outbound ICMP echo sessions, adds Telnet hex ASCII rendering, and includes opt-in CVE-2026-142748 request-attempt detection with dedicated owner-only alert logging. These profiles filter the displayed flows; they do not narrow capture or packet accounting. IPv6, including IPv6 mDNS, is not yet supported. `arpwatch-ng-tui` is a separate, low-level observer for seeing which local IPv4 peers are chatting via ARP; it is not intended to merge into the IP flow view.
 - UDP DNS traffic to port 53 is grouped into one session per IPv4 client/resolver pair, independent of the client's ephemeral port. The detail history retains the latest 32 decoded DNS messages in capture order and expires after five minutes without traffic.
 - UDP port 1900 is labeled SSDP as a service hint. Recognized UPnP discovery searches, announcements, and replies show the message type and discovery target (`ST` or `NT`) in flow details. The monitor does not send discovery requests or fetch advertised device URLs.
 - Per-flow detail-pane security advisories for recognized cleartext or unauthenticated services, kept separate from protocol summaries.
@@ -64,6 +64,37 @@ The ARP viewer reads `/usr/share/arp-scan/ieee-oui.txt` once when available. It 
 Select a connection and press Enter to see details. Use arrow keys or `j`/`k` to move between connections. Keys `1` through `4` set source/destination address and port filters. These filters change what is displayed, not what is captured or counted. In live mode, the interface IPv4 and matching flow addresses use muted green when supported. Ports in `ui_priority` are highlighted red when either endpoint matches, including on the selected row; priority flows sort first, then by total observed bytes descending, with endpoint order as a deterministic tie-break. The default priority list is `22/tcp,23/tcp`; see the configuration section below to customize it. The local-address cue yields to priority red, while non-priority selected rows retain the normal focus highlight. See the [development plan](PLAN.md) for planned filters and protocol work.
 
 The Sniffit frontend startup checklist defaults to four seconds and appears before live capture opens or replay begins. A spinner in the bottom row indicates the wait. Set `startup_delay_ms = 0` to suppress it, or use a value from 1 to 60000 for a timed display. Set `startup_wait_for_space = true` to wait for Space instead of a timeout; this overrides a zero delay. Space also dismisses the timed checklist early. These settings are config-only. Noninteractive or unsupported terminals skip the checklist and keep enabled-sensitive-feature warnings on stderr. Config acknowledgments and the separate recording confirmation are unchanged. The separate `arpwatch-ng-tui` uses its own startup behavior.
+
+#### Startup checklist settings
+
+The checklist reflects the effective settings for this run. Config options belong in the Sniffit NG config file; command-line-only controls are not config keys.
+
+| Checklist item | Enable with | Notes |
+| --- | --- | --- |
+| Payload inspection | `inspect_payloads = true` and the decode acknowledgment below | Bounded in-memory inspection; not persistent logging. |
+| Telnet packet hex | `full_decode = true` and the decode acknowledgment below | May contain cleartext credentials and private data. |
+| mDNS packet hex | `mdns_full_decode = true` and the decode acknowledgment below | May reveal private device and service names. |
+| Native extensions | `tainted_extensions = true` and the external-plugin acknowledgment below | Trusted native code; not sandboxed. |
+| Payload logging | `--payload-logging` (optionally `--payload-log /absolute/path`) | CLI-only; requires interactive authorization each run. |
+| Packet recording | `--write-pcap FILE` | CLI-only; requires interactive authorization each run. |
+| Priority port log | `priority_log = /absolute/path.jsonl` | Also requires a nonempty `ui_priority`; records matching inbound TCP/UDP headers. |
+| Raw flow metadata | `show_raw_flows = true` | Bounded IPv4 metadata only, not packet bytes. |
+| External IP lookup | `resolve_external_addr = true` | Live RFC1918 interfaces may send one request to ifconfig.io. |
+| Promiscuous capture | `--promiscuous` with `--interface DEVICE` | CLI-only; may receive traffic beyond frames addressed to this host. |
+| Scan database | `sniffit-scancap --interface DEVICE`, or `--scan-db /absolute/dir` with `--read-pcap` | Persistent claimed-source metadata; 30-day retention. |
+| Scan packet hex | `scan_full_decode = true` and the decode acknowledgment below | scancap only; shows scan packets in hex and stores their first 64 IPv4 bytes. |
+
+Sensitive built-in modes use one exact comment. Raw decoder modes, packet/header hex, payload display, and CVE request inspection are covered by the same acknowledgment:
+
+```ini
+## User acknowledges built-in decoding, raw headers, payload display, packet bytes, and CVE request inspection may expose sensitive data and is authorized for this network.
+```
+
+External native plugins use a separate trust acknowledgment because they are executable code, not captured data:
+
+```ini
+## User acknowledges external decoder plugins are trusted native code and may inspect all captured packet data.
+```
 
 Flow details label `SYN ONLY / NO PAYLOAD` while every observed packet in a TCP flow is a header-only SYN. The marker clears as soon as a non-SYN packet or payload is observed. It describes only packets seen by this capture so far; it does not prove that a connection was rejected or establish remote identity.
 
@@ -150,28 +181,41 @@ Connection summaries and protocol details work without payload inspection. `--in
 
 ```ini
 inspect_payloads = true
-## User has acknowledged to behave ethically and inspect only authorized traffic.
+## User acknowledges built-in decoding, raw headers, payload display, packet bytes, and CVE request inspection may expose sensitive data and is authorized for this network.
 ```
 
-The config is read from `$XDG_CONFIG_HOME/sniffit-ng/config` or `~/.config/sniffit-ng/config`. Use `--config FILE` to select another file. The `--inspect-payloads` option also requires the acknowledgment in the loaded config. Missing acknowledgment fails closed. The example config keeps inspection disabled and the acknowledgment commented out. This acknowledgment applies only to in-memory ICMP Echo samples; payload logging and pcap recording each require their own interactive acknowledgment.
+The config is read from `$XDG_CONFIG_HOME/sniffit-ng/config` or `~/.config/sniffit-ng/config`. Use `--config FILE` to select another file. The `--inspect-payloads` option also requires the same built-in decode acknowledgment. Missing acknowledgment fails closed. The single acknowledgment covers all sensitive built-in modes, while payload logging and pcap recording each require their separate per-run interactive confirmation.
 
-`full_decode = true` is a separate opt-in for the Telnet flow detail pane. It retains at most eight complete captured TCP/23 frames in memory and shows the latest matching frame as offset-based hex, including link, IP, TCP, and payload bytes. It does not render ASCII or write packet bytes to disk. Captured bytes can still be decoded into cleartext credentials or private data, so enabling it requires this exact active comment:
+`full_decode = true` is a separate opt-in for the Telnet flow detail pane. It retains at most eight complete captured TCP/23 frames in memory and shows the latest matching frame as offset-based hex with a printable ASCII gutter, including link, IP, TCP, and payload bytes. Non-printable bytes are displayed as dots in the ASCII gutter. It does not write packet bytes to disk. Captured bytes can still be decoded into cleartext credentials or private data, so enabling it requires this exact active comment:
 
 ```ini
 full_decode = true
-## User acknowledges Telnet hex display can expose credentials and private traffic.
+## User acknowledges built-in decoding, raw headers, payload display, packet bytes, and CVE request inspection may expose sensitive data and is authorized for this network.
 ```
 
 For UDP flows with either endpoint on port 5353, enable the independent raw hex view in the config:
 
 ```ini
 mdns_full_decode = true
-## User acknowledges mDNS hex display can expose private device and service names.
+## User acknowledges built-in decoding, raw headers, payload display, packet bytes, and CVE request inspection may expose sensitive data and is authorized for this network.
 ```
 
 Press Enter on the UDP flow to see the latest retained frame. The Telnet and mDNS views share the eight-frame in-memory limit and do not write packets to disk. The mDNS view selects by port, not by inspecting the payload, and does not retain fragmented UDP packets.
 
-### sniffit-scancap
+### CVE tooling
+
+The 0.1.7 packet detector implements CVE-2026-142748 / NemesIIS request-attempt detection. CVE-2026-105519 (active IIS path-equivalence RCE) is reserved as a separate, evidence-gated detector in `CVE-PLAN.md`; generic IIS path anomalies are not labeled as that CVE until a verified packet signature exists.
+
+Enable CVE-2026-142748 detection with `enable_cve_2026_142748_detection = true` and the exact acknowledgment below. It is default-off and examines bounded packet-local HTTP request targets on TCP/80; normal TLS application data on TCP/443 remains encrypted and is not inspected. A match is labeled `suspicious` or `attempt`, not successful exploitation. Host-side Windows 4663, ASP.NET compilation, and YARA correlation remain separate from network evidence.
+
+```ini
+enable_cve_2026_142748_detection = true
+## User acknowledges built-in decoding, raw headers, payload display, packet bytes, and CVE request inspection may expose sensitive data and is authorized for this network.
+cve_detection_log = /absolute/private/path/cve-2026-142748.jsonl
+```
+
+The optional alert log is owner-only, rotates by the configured priority-log limits, omits request URLs and payloads, and coalesces equivalent source/flow/evidence alerts for 60 seconds. A log write failure disables that logger without stopping capture. Source addresses are unauthenticated packet claims.
+
 
 `sniffit-scancap` is a receive-only frontend that shows only scan-style IPv4 traffic. It covers TCP SYN, FIN, NULL and XMAS probes; SYN+FIN and SYN+RST flag combinations; ICMP echo, timestamp and address-mask messages; ICMP time-exceeded and unreachable messages, including the quoted original header; and UDP traceroute probes to ports 33434-33534. A SYN flow leaves the view once it carries TCP payload. ICMP is shown even when `hide_protocols` hides it elsewhere. The flow detail shows a header decode for each packet: TTL with initial-TTL and hop estimates, IP ID, DF, TCP flags, window and options, ICMP id/sequence or quoted header, and a stack fingerprint. These are heuristics about unauthenticated source claims, not identification.
 
@@ -188,7 +232,7 @@ The assembler opens inputs read-only and creates the output owner-only. Its 7- a
 
 ```ini
 scan_full_decode = true
-## User acknowledges scancap stores and displays packet bytes from unauthenticated sources.
+## User acknowledges built-in decoding, raw headers, payload display, packet bytes, and CVE request inspection may expose sensitive data and is authorized for this network.
 ```
 
 The flow detail panel uses built-in service labels first, then the operating system's TCP/UDP services database (typically `/etc/services` on Linux). A local entry such as `my-device 45678/udp` labels an otherwise unmapped UDP port. These labels are port hints, not proof of what the packet contains.
@@ -215,7 +259,7 @@ The analyzer labels sources `high-count` or `low-count` based only on packet cou
 
 ### Decoder Modes and Extensions
 
-`show_raw_flows = true` adds bounded IPv4 metadata flows for protocols without a built-in summary; it does not display packet bytes. Decoder keys accept `simplified` or `raw` for the currently dispatched modules: `icmp`, `igmp`, `tcp`, `http`, `telnet`, `ssh`, `dns`, `tls`, `tacacs`, `syslog`, `udp`, `dhcp4`, `snmp`, `ntp`, `quic`, `rtp`, `rtcp`, `radius`, and `vrrp`. Modes default to `simplified` and are selected at runtime through config. For TCP/22, `ssh = raw` displays validated IPv4 and TCP header bytes as hex in flow details, including options; it does not retain or display payload bytes, decode SSH messages, or decrypt traffic. Header records use the existing bounded per-flow decode history. Researcher-supplied HTTP and protocol extensions are included at build time and require `tainted_extensions = true` for every protocol; this is explicit opt-in, not sandboxing. `show_raw_flows` and built-in summaries do not require taint opt-in. When a recognized service has a cleartext or unauthenticated risk, the flow detail pane presents a bounded security advisory separately from decoded protocol summaries. Examples include HTTP, DNS, Telnet, NTP, ICMP, SNMPv1/v2c, and RADIUS. Advisories describe protocol or service risks, not the security of every deployment.
+`show_raw_flows = true` adds bounded IPv4 metadata flows for protocols without a built-in summary; it does not display packet bytes. Decoder keys accept `simplified` or `raw` for the currently dispatched modules. Raw modes, packet/header hex, CVE request inspection and payload display all use the single decode acknowledgment above. Modes default to `simplified` and are selected at runtime through config. For TCP/22, `ssh = raw` displays validated IPv4 and TCP header bytes as hex in flow details, including options; it does not retain or display payload bytes, decode SSH messages, or decrypt traffic. Header records use the existing bounded per-flow decode history. Researcher-supplied HTTP and protocol extensions require `tainted_extensions = true` plus the external-plugin acknowledgment; native extension code is trusted, in-process and not sandboxed. `show_raw_flows` and ordinary built-in simplified summaries do not require either acknowledgment. When a recognized service has a cleartext or unauthenticated risk, the flow detail pane presents a bounded security advisory separately from decoded protocol summaries. Examples include HTTP, DNS, Telnet, NTP, ICMP, SNMPv1/v2c, and RADIUS. Advisories describe protocol or service risks, not the security of every deployment.
 
 For TCP/23, the simplified Telnet summary decodes packet-local IAC commands, WILL/WONT/DO/DONT negotiations, recognized option names, and subnegotiation option/length. It omits login text and all subnegotiation values, which may contain credentials, terminal identifiers, or environment data. It does not reassemble TCP streams; split Telnet commands are marked incomplete or may require later packets to interpret.
 

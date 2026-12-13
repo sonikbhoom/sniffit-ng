@@ -1,5 +1,6 @@
 #include "sniffit_ng/capture.h"
 #include "sniffit_ng/config.h"
+#include "sniffit_ng/detection_log.h"
 #include "sniffit_ng/monitor.h"
 #include "sniffit_ng/packet_inspect.h"
 #include "sniffit_ng/pcap_writer.h"
@@ -239,6 +240,8 @@ struct live_context {
     struct sn_priority_log *priority_log;
     struct sn_pcap_writer *pcap_writer;
     struct sn_scan_db *scan_db;
+    struct sn_detection_log *detection_log;
+    bool detection_log_failed;
     char error[256];
 };
 
@@ -282,6 +285,11 @@ static enum sn_ui_poll_result poll_live_capture(void *context,
 
         (void)sn_monitor_process(live->monitor, &packet);
         scan_db_observe(live->scan_db, &packet);
+        if (live->detection_log != NULL && !live->detection_log_failed &&
+            !sn_detection_log_observe_nemesiis(live->detection_log, &packet)) {
+            fprintf(stderr, "sniffit-ng: CVE detection log write failed; logging disabled\n");
+            live->detection_log_failed = true;
+        }
         updated = true;
         if (live->payload_log != NULL &&
             !sn_payload_log_write_packet(live->payload_log, &packet)) {
@@ -334,6 +342,7 @@ static int replay_pcap(const char *path,
                        bool payload_logging_enabled,
                        bool pcap_recording_enabled,
                        bool payload_inspection_enabled,
+                       bool cve_2026_142748_detection,
                        bool full_decode_enabled,
                        bool mdns_full_decode_enabled,
                        bool show_raw_flows,
@@ -346,6 +355,7 @@ static int replay_pcap(const char *path,
                        size_t hidden_count,
                        const char *priority_log_path,
                        const struct sn_priority_log_limits *priority_log_limits,
+                       const char *detection_log_path,
                        const char *payload_log_path,
                        const char *pcap_output_path,
                        const struct scan_request *scan)
@@ -356,6 +366,7 @@ static int replay_pcap(const char *path,
     struct sn_payload_log *payload_log = NULL;
     struct sn_priority_log *priority_log = NULL;
     struct sn_pcap_writer *pcap_writer = NULL;
+    struct sn_detection_log *detection_log = NULL;
     struct sn_scan_db *scan_db = NULL;
     struct sn_monitor monitor;
     enum sn_packet_link_type link_type;
@@ -406,7 +417,22 @@ static int replay_pcap(const char *path,
             return 1;
         }
     }
+    if (detection_log_path != NULL && detection_log_path[0] != '\0') {
+        detection_log = sn_detection_log_open(detection_log_path,
+                                              priority_log_limits->max_bytes,
+                                              priority_log_limits->keep,
+                                              error, sizeof(error));
+        if (detection_log == NULL) {
+            fprintf(stderr, "sniffit-ng: cannot open CVE detection log: %s\n", error);
+            (void)sn_priority_log_close(priority_log);
+            (void)sn_payload_log_close(payload_log);
+            (void)sn_pcap_writer_close(pcap_writer);
+            sn_capture_close(capture);
+            return 1;
+        }
+    }
     if (!open_scan_db(scan, SN_SCAN_DB_REPLAY, NULL, NULL, &scan_db)) {
+        (void)sn_detection_log_close(detection_log);
         (void)sn_priority_log_close(priority_log);
         (void)sn_payload_log_close(payload_log);
         (void)sn_pcap_writer_close(pcap_writer);
@@ -420,6 +446,7 @@ static int replay_pcap(const char *path,
         fprintf(stderr, "sniffit-ng: could not allocate full-decode history\n");
         sn_monitor_destroy(&monitor);
         (void)scan_db_finish(scan_db, scan);
+        (void)sn_detection_log_close(detection_log);
         (void)sn_priority_log_close(priority_log);
         (void)sn_payload_log_close(payload_log);
         (void)sn_pcap_writer_close(pcap_writer);
@@ -427,6 +454,7 @@ static int replay_pcap(const char *path,
         return 1;
     }
     sn_monitor_set_payload_inspection(&monitor, payload_inspection_enabled);
+    sn_flow_table_set_nemesiis_detection(&monitor.flows, cve_2026_142748_detection);
     sn_monitor_set_decode_options(&monitor, show_raw_flows, tainted_extensions,
                                   decoder_modes);
     while ((result = sn_capture_next(capture, &packet, error, sizeof(error))) != SN_CAPTURE_EOF) {
@@ -441,6 +469,12 @@ static int replay_pcap(const char *path,
         (void)sn_monitor_process(&monitor, &packet);
         drain_monitor_events(&monitor);
         scan_db_observe(scan_db, &packet);
+        if (detection_log != NULL &&
+            !sn_detection_log_observe_nemesiis(detection_log, &packet)) {
+            fprintf(stderr, "sniffit-ng: CVE detection log write failed; logging disabled\n");
+            (void)sn_detection_log_close(detection_log);
+            detection_log = NULL;
+        }
         if (payload_log != NULL && !sn_payload_log_write_packet(payload_log, &packet)) {
             fprintf(stderr, "sniffit-ng: failed writing payload log\n");
             status = 1;
@@ -474,6 +508,10 @@ static int replay_pcap(const char *path,
         fprintf(stderr, "sniffit-ng: failed closing priority log\n");
         status = 1;
     }
+    if (!sn_detection_log_close(detection_log)) {
+        fprintf(stderr, "sniffit-ng: failed closing CVE detection log\n");
+        status = 1;
+    }
     if (status != 0) {
         sn_monitor_destroy(&monitor);
         return status;
@@ -493,6 +531,7 @@ static int run_live_capture(const char *device,
                             bool promiscuous,
                             bool payload_logging_enabled,
                             bool payload_inspection_enabled,
+                            bool cve_2026_142748_detection,
                             bool full_decode_enabled,
                             bool mdns_full_decode_enabled,
                             bool show_raw_flows,
@@ -505,6 +544,7 @@ static int run_live_capture(const char *device,
                             size_t hidden_count,
                             const char *priority_log_path,
                        const struct sn_priority_log_limits *priority_log_limits,
+                            const char *detection_log_path,
                             bool resolve_external_addr,
                             const char *payload_log_path,
                             const char *pcap_output_path,
@@ -515,6 +555,7 @@ static int run_live_capture(const char *device,
     struct sn_payload_log *payload_log = NULL;
     struct sn_priority_log *priority_log = NULL;
     struct sn_pcap_writer *pcap_writer = NULL;
+    struct sn_detection_log *detection_log = NULL;
     struct sn_scan_db *scan_db = NULL;
     struct sn_monitor monitor;
     struct sn_network_info network_info;
@@ -596,8 +637,24 @@ static int run_live_capture(const char *device,
             return 1;
         }
     }
+    if (detection_log_path != NULL && detection_log_path[0] != '\0') {
+        detection_log = sn_detection_log_open(detection_log_path,
+                                              priority_log_limits->max_bytes,
+                                              priority_log_limits->keep,
+                                              error, sizeof(error));
+        if (detection_log == NULL) {
+            fprintf(stderr, "sniffit-ng: cannot open CVE detection log after privilege drop: %s\n",
+                    error);
+            (void)sn_pcap_writer_close(pcap_writer);
+            (void)sn_priority_log_close(priority_log);
+            (void)sn_payload_log_close(payload_log);
+            sn_capture_close(capture);
+            return 1;
+        }
+    }
     if (!open_scan_db(scan, SN_SCAN_DB_LIVE, device,
                       local_ipv4_known ? local_ipv4 : NULL, &scan_db)) {
+        (void)sn_detection_log_close(detection_log);
         (void)sn_pcap_writer_close(pcap_writer);
         (void)sn_priority_log_close(priority_log);
         (void)sn_payload_log_close(payload_log);
@@ -612,12 +669,17 @@ static int run_live_capture(const char *device,
         sn_monitor_destroy(&monitor);
         sn_capture_close(capture);
         (void)scan_db_finish(scan_db, scan);
+        (void)sn_detection_log_close(detection_log);
         (void)sn_pcap_writer_close(pcap_writer);
         (void)sn_priority_log_close(priority_log);
         (void)sn_payload_log_close(payload_log);
         return 1;
     }
     sn_monitor_set_payload_inspection(&monitor, payload_inspection_enabled);
+    if (local_ipv4_known) {
+        sn_flow_table_set_local_ipv4(&monitor.flows, local_ipv4);
+    }
+    sn_flow_table_set_nemesiis_detection(&monitor.flows, cve_2026_142748_detection);
     sn_monitor_set_decode_options(&monitor, show_raw_flows, tainted_extensions,
                                   decoder_modes);
     live.capture = capture;
@@ -626,6 +688,8 @@ static int run_live_capture(const char *device,
     live.priority_log = priority_log;
     live.pcap_writer = pcap_writer;
     live.scan_db = scan_db;
+    live.detection_log = detection_log;
+    live.detection_log_failed = false;
     live.error[0] = '\0';
     ui_result = sn_ui_run(&monitor, &network_info,
                           payload_logging_enabled || pcap_writer != NULL,
@@ -646,6 +710,12 @@ static int run_live_capture(const char *device,
     }
     if (!sn_priority_log_close(priority_log)) {
         fprintf(stderr, "sniffit-ng: failed closing priority log\n");
+        (void)sn_detection_log_close(detection_log);
+        (void)sn_payload_log_close(payload_log);
+        return 1;
+    }
+    if (!sn_detection_log_close(detection_log)) {
+        fprintf(stderr, "sniffit-ng: failed closing CVE detection log\n");
         (void)sn_payload_log_close(payload_log);
         return 1;
     }
@@ -737,10 +807,10 @@ int main(int argc, char **argv)
         return 2;
     }
     payload_inspection_enabled = config.inspect_payloads || payload_inspection_requested;
-    if (payload_inspection_enabled && !config.payload_display_acknowledged) {
+    if (payload_inspection_enabled && !config.decode_acknowledged) {
         fprintf(stderr,
-                "sniffit-ng: payload display requires this exact active config comment:\n%s\n",
-                SN_CONFIG_PAYLOAD_ACK_COMMENT);
+                "sniffit-ng: detailed decoding and payload display requires this exact active config comment:\n%s\n",
+                SN_CONFIG_DECODE_ACK_COMMENT);
         return 2;
     }
     if ((payload_logging_enabled || pcap_output_path != NULL) &&
@@ -787,6 +857,7 @@ int main(int argc, char **argv)
         .promiscuous_capture = promiscuous,
         .scan_database = scan.database,
         .scan_hex = scan.full_decode,
+        .cve_2026_142748_detection = config.cve_2026_142748_detection,
     };
     enum sn_ui_startup_result startup_result = sn_ui_startup_show(&startup);
 
@@ -795,20 +866,19 @@ int main(int argc, char **argv)
         return 1;
     }
     if (startup_result == SN_UI_STARTUP_SKIPPED) {
-        if (payload_inspection_enabled) {
-            fprintf(stderr, "%s: payload display enabled; inspect only authorized traffic and handle sensitive data ethically\n", argv[0]);
+        bool raw_decoder_enabled = false;
+
+        for (size_t index = 0U; index < SN_DECODER_MODULE_COUNT; ++index) {
+            raw_decoder_enabled = raw_decoder_enabled ||
+                                  config.decoder_modes[index] == SN_DECODER_RAW;
         }
-        if (config.full_decode) {
-            fprintf(stderr, "%s: full Telnet packet hex enabled; captured bytes can include cleartext credentials and private data\n", argv[0]);
-        }
-        if (config.mdns_full_decode) {
-            fprintf(stderr, "%s: UDP/5353 packet hex enabled; captured bytes can include private device and service names\n", argv[0]);
+        if (payload_inspection_enabled || raw_decoder_enabled || config.full_decode ||
+            config.mdns_full_decode || scan.full_decode ||
+            config.cve_2026_142748_detection) {
+            fprintf(stderr, "%s: sensitive built-in decoding is enabled; detailed protocol, raw header, payload, packet-byte, and CVE request data may contain private information\n", argv[0]);
         }
         if (config.tainted_extensions) {
-            fprintf(stderr, "%s: tainted compile-time protocol extensions enabled; extension code is not sandboxed\n", argv[0]);
-        }
-        if (scan.full_decode) {
-            fprintf(stderr, "%s: scan packet hex enabled; first %u IPv4 bytes are stored and may include payload\n", argv[0], (unsigned int)SN_SCAN_DB_HEAD_BYTES);
+            fprintf(stderr, "%s: external decoder plugins are enabled; trusted native code is not sandboxed and can inspect captured packets\n", argv[0]);
         }
     }
     if (scan.database) {
@@ -824,7 +894,9 @@ int main(int argc, char **argv)
     if (pcap_path != NULL) {
         return replay_pcap(pcap_path, payload_logging_enabled,
                            pcap_output_path != NULL,
-                           payload_inspection_enabled, config.full_decode,
+                           payload_inspection_enabled,
+                           config.cve_2026_142748_detection,
+                           config.full_decode,
                            config.mdns_full_decode,
                            config.show_raw_flows,
                            config.tainted_extensions, config.decoder_modes,
@@ -832,11 +904,14 @@ int main(int argc, char **argv)
                            config.hide_protocols, config.hide_protocol_count,
                            config.priority_log_path,
                            &limits,
+                           config.cve_2026_142748_detection ?
+                               config.cve_detection_log_path : NULL,
                            payload_log_path,
                            pcap_output_path, &scan);
     }
     return run_live_capture(interface_name, promiscuous,
                             payload_logging_enabled, payload_inspection_enabled,
+                            config.cve_2026_142748_detection,
                             config.full_decode,
                             config.mdns_full_decode,
                             config.show_raw_flows, config.tainted_extensions,
@@ -845,6 +920,8 @@ int main(int argc, char **argv)
                             config.hide_protocols, config.hide_protocol_count,
                             config.priority_log_path,
                            &limits,
+                            config.cve_2026_142748_detection ?
+                                config.cve_detection_log_path : NULL,
                             config.resolve_external_addr,
                             payload_log_path, pcap_output_path, &scan);
 }

@@ -41,10 +41,10 @@ static void test_payload_inspection_requires_recorded_ack(void)
 
     write_config_file(path,
         "inspect_payloads = true\n"
-        SN_CONFIG_PAYLOAD_ACK_COMMENT "\n");
+        SN_CONFIG_DECODE_ACK_COMMENT "\n");
     assert(sn_config_load_file(path, &config, error, sizeof(error)));
     assert(config.inspect_payloads);
-    assert(config.payload_display_acknowledged);
+    assert(config.decode_acknowledged);
     assert(unlink(path) == 0);
 }
 
@@ -84,10 +84,10 @@ static void test_payload_inspection_defaults_off(void)
     write_config_file(path, "inspect_payloads = false\n");
     assert(sn_config_load_file(path, &config, error, sizeof(error)));
     assert(!config.inspect_payloads);
-    assert(!config.payload_display_acknowledged);
+    assert(!config.decode_acknowledged);
+    assert(!config.external_plugins_acknowledged);
     assert(!config.full_decode);
     assert(!config.mdns_full_decode);
-    assert(!config.full_decode_acknowledged);
     assert(!config.resolve_external_addr);
     assert(!config.show_raw_flows);
     assert(!config.tainted_extensions);
@@ -107,38 +107,50 @@ static void test_full_decode_requires_specific_ack(void)
     char path[80];
     char error[256] = {0};
     struct sn_app_config config;
+    static const char *const sensitive_settings[] = {
+        "inspect_payloads = true\n",
+        "full_decode = true\n",
+        "mdns_full_decode = true\n",
+        "scan_full_decode = true\n",
+        "enable_cve_2026_142748_detection = true\n",
+        "tls = raw\n",
+    };
 
-    write_config_file(path, "full_decode = true\n");
+    for (size_t index = 0U;
+         index < sizeof(sensitive_settings) / sizeof(sensitive_settings[0]); ++index) {
+        char combined[1024];
+
+        write_config_file(path, sensitive_settings[index]);
+        assert(!sn_config_load_file(path, &config, error, sizeof(error)));
+        assert(unlink(path) == 0);
+        (void)snprintf(combined, sizeof(combined), "%s%s\n",
+                       sensitive_settings[index], SN_CONFIG_DECODE_ACK_COMMENT);
+        write_config_file(path, combined);
+        assert(sn_config_load_file(path, &config, error, sizeof(error)));
+        assert(config.decode_acknowledged);
+        assert(unlink(path) == 0);
+    }
+
+    write_config_file(path, "tainted_extensions = true\n");
     assert(!sn_config_load_file(path, &config, error, sizeof(error)));
-    assert(strstr(error, "full_decode") != NULL);
+    assert(strstr(error, "external plugin") != NULL);
     assert(unlink(path) == 0);
 
-    write_config_file(path,
-        "full_decode = true\n"
-        SN_CONFIG_FULL_DECODE_ACK_COMMENT "\n");
+    write_config_file(path, "tainted_extensions = true\n"
+                      SN_CONFIG_PLUGIN_ACK_COMMENT "\n");
     assert(sn_config_load_file(path, &config, error, sizeof(error)));
-    assert(config.full_decode);
-    assert(config.full_decode_acknowledged);
+    assert(config.tainted_extensions && config.external_plugins_acknowledged);
+    assert(!config.decode_acknowledged);
     assert(unlink(path) == 0);
 
-    write_config_file(path, "mdns_full_decode = true\n");
+    write_config_file(path, "cve_detection_log = relative.jsonl\n");
     assert(!sn_config_load_file(path, &config, error, sizeof(error)));
-    assert(strstr(error, "mdns_full_decode") != NULL);
+    assert(strstr(error, "cve_detection_log") != NULL);
     assert(unlink(path) == 0);
 
-    write_config_file(path, "mdns_full_decode = true\n" SN_CONFIG_MDNS_FULL_DECODE_ACK_COMMENT "\n");
+    write_config_file(path, "cve_detection_log = /tmp/nemesiis-alerts.jsonl\n");
     assert(sn_config_load_file(path, &config, error, sizeof(error)));
-    assert(config.mdns_full_decode && !config.full_decode);
-    assert(unlink(path) == 0);
-
-    write_config_file(path, "scan_full_decode = true\n" SN_CONFIG_MDNS_FULL_DECODE_ACK_COMMENT "\n");
-    assert(!sn_config_load_file(path, &config, error, sizeof(error)));
-    assert(strstr(error, "scan_full_decode") != NULL);
-    assert(unlink(path) == 0);
-
-    write_config_file(path, "scan_full_decode = true\n" SN_CONFIG_SCAN_FULL_DECODE_ACK_COMMENT "\n");
-    assert(sn_config_load_file(path, &config, error, sizeof(error)));
-    assert(config.scan_full_decode && !config.mdns_full_decode);
+    assert(strcmp(config.cve_detection_log_path, "/tmp/nemesiis-alerts.jsonl") == 0);
     assert(unlink(path) == 0);
 }
 
@@ -203,7 +215,8 @@ static void test_raw_flow_and_tainted_extension_options(void)
 
     write_config_file(path,
         "show_raw_flows = true\n"
-        "tainted_extensions = true\n");
+        "tainted_extensions = true\n"
+        SN_CONFIG_PLUGIN_ACK_COMMENT "\n");
     assert(sn_config_load_file(path, &config, error, sizeof(error)));
     assert(config.show_raw_flows);
     assert(config.tainted_extensions);
@@ -231,7 +244,8 @@ static void test_decoder_modes_are_named_and_validated(void)
         "dns = raw\n"
         "http = simplified\n"
         "telnet = raw\n"
-        "ssh = raw\n");
+        "ssh = raw\n"
+        SN_CONFIG_DECODE_ACK_COMMENT "\n");
     assert(sn_config_load_file(path, &config, error, sizeof(error)));
     assert(config.decoder_modes[SN_DECODER_DNS] == SN_DECODER_RAW);
     assert(config.decoder_modes[SN_DECODER_HTTP] == SN_DECODER_SIMPLIFIED);
