@@ -46,15 +46,15 @@ static void seed_full_decode(struct sn_monitor *monitor)
     record->timestamp.tv_sec = 1700000000;
     record->timestamp.tv_usec = 123456;
     record->link_type = SN_PACKET_LINK_ETHERNET;
-    record->captured_length = 57U;
-    record->wire_length = 57U;
-    record->stored_length = 57U;
+    record->captured_length = 61U;
+    record->wire_length = 61U;
+    record->stored_length = 61U;
     record->bytes[6] = 0x02U;
     record->bytes[11] = 0x01U;
     write_be16(record->bytes + 12U, 0x0800U);
     ip = record->bytes + 14U;
     ip[0] = 0x45U;
-    write_be16(ip + 2U, 43U);
+    write_be16(ip + 2U, 47U);
     ip[8] = 64U;
     ip[9] = 6U;
     ip[12] = 152U;
@@ -78,6 +78,10 @@ static void seed_full_decode(struct sn_monitor *monitor)
     tcp[20] = 0xffU;
     tcp[21] = 0xfdU;
     tcp[22] = 0x01U;
+    tcp[23] = 'U';
+    tcp[24] = 'S';
+    tcp[25] = 'E';
+    tcp[26] = 'R';
     monitor->full_decode_next = 1U;
     monitor->full_decode_count = 1U;
     monitor->full_decode_sequence = 1U;
@@ -343,6 +347,7 @@ static void test_startup_screen(const char *terminal, unsigned short columns,
             .wait_for_space = manual,
             .payload_inspection = true,
             .tainted_extensions = true,
+            .cve_2026_142748_detection = true,
         };
         struct timespec started;
         struct timespec ended;
@@ -362,14 +367,16 @@ static void test_startup_screen(const char *terminal, unsigned short columns,
         _exit(0);
     }
     assert(read_until(master_fd, output, sizeof(output), &output_length,
-                      manual ? "Press Space to begin" : "Space starts now", 2000));
+                      manual ? "Press Space to begin" : "Press Space to skip", 2000));
     assert(strstr(output, "sniffit-dns startup") != NULL);
     if (strstr(output, "Payload inspection") == NULL || strstr(output, "enabled") == NULL) {
         (void)fprintf(stderr, "startup output for %s:\n%s\n", terminal, output);
     }
     assert(strstr(output, "Payload inspection") != NULL && strstr(output, "enabled") != NULL);
     assert(strstr(output, "Telnet packet hex") != NULL && strstr(output, "disabled") != NULL);
-    assert(strstr(output, "not sandboxed") != NULL);
+    assert(strstr(output, "may inspect packets") != NULL);
+    assert(strstr(output, "CVE-2026-142748 detection") != NULL);
+    assert(strstr(output, "not RCE") != NULL);
     if (enabled_color != NULL) {
         assert(strstr(output, enabled_color) != NULL && strstr(output, disabled_color) != NULL);
     } else {
@@ -427,7 +434,7 @@ static void test_startup_space_skips_delay(void)
         _exit(0);
     }
     assert(read_until(master_fd, output, sizeof(output), &output_length,
-                      "Space starts now", 2000));
+                      "Press Space to skip", 2000));
     assert(write(master_fd, " ", 1U) == 1);
     assert(read_until(master_fd, output, sizeof(output), &output_length,
                       "STARTUP_COMPLETE", 2000));
@@ -528,8 +535,11 @@ static void test_frontend_cli_startup(const char *binary, const char *heading, b
     assert(config_fd >= 0);
     config_file = fdopen(config_fd, "w");
     assert(config_file != NULL);
-    assert(fputs(suppressed ? "startup_delay_ms = 0\ntainted_extensions = true\n" :
-                 "startup_delay_ms = 0\nstartup_wait_for_space = true\n", config_file) >= 0);
+    assert(fputs(suppressed ?
+                 "startup_delay_ms = 0\ntainted_extensions = true\n"
+                 SN_CONFIG_PLUGIN_ACK_COMMENT "\n" :
+                 "startup_delay_ms = 0\nstartup_wait_for_space = true\n",
+                 config_file) >= 0);
     assert(fclose(config_file) == 0);
     pcap_fd = mkstemp(pcap_path);
     assert(pcap_fd >= 0 && close(pcap_fd) == 0);
@@ -561,7 +571,7 @@ static void test_frontend_cli_startup(const char *binary, const char *heading, b
     assert(read_until(master_fd, output, sizeof(output), &output_length, "q quit", 3000));
     if (suppressed) {
         assert(strstr(output, heading) == NULL);
-        assert(strstr(output, "extension code is not sandboxed") != NULL);
+        assert(strstr(output, "external decoder plugins are enabled") != NULL);
     }
     assert(write(master_fd, "q", 1U) == 1);
     assert(waitpid(child, &status, 0) == child);
@@ -702,6 +712,7 @@ int main(void)
     test_frontend_cli_startup(LAN_CLI_PATH, "sniffit-lan startup", false);
     test_frontend_cli_startup(ROUTING_CLI_PATH, "sniffit-routing startup", false);
     test_frontend_cli_startup(DNS_CLI_PATH, "sniffit-dns startup", true);
+    test_scancap_cli_replay();
 
     terminal_size.ws_row = 45U;
     terminal_size.ws_col = 80U;
@@ -806,11 +817,11 @@ int main(void)
     assert(read_until(master_fd, output, sizeof(output), &output_length,
                       "FULL DECODE #1", 1000));
     assert(read_until(master_fd, output, sizeof(output), &output_length,
-                      "captured=57", 1000));
+                      "captured=61", 1000));
     assert(read_until(master_fd, output, sizeof(output), &output_length,
-                      "wire=57", 1000));
+                      "wire=61", 1000));
     assert(read_until(master_fd, output, sizeof(output), &output_length,
-                      "stored=57", 1000));
+                      "stored=61", 1000));
     assert(read_until(master_fd, output, sizeof(output), &output_length,
                       "link=Ethernet", 1000));
     assert(read_until(master_fd, output, sizeof(output), &output_length,
@@ -825,6 +836,8 @@ int main(void)
                       "IP source is unauthenticated", 1000));
     assert(read_until(master_fd, output, sizeof(output), &output_length,
                       "ff fd 01", 1000));
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "USER", 1000));
         assert(read_until(master_fd, output, sizeof(output), &output_length,
                  "SECURITY: unencrypted and", 1000));
         assert(read_until(master_fd, output, sizeof(output), &output_length,

@@ -256,7 +256,12 @@ static void test_limits_and_head_policy(const char *root)
     remove_scancap_directory(directory);
 
     assert(snprintf(directory, sizeof(directory), "%s/shared", root) > 0);
-    assert(mkdir(directory, 0755) == 0);
+    {
+        mode_t previous_umask = umask(0U);
+
+        assert(mkdir(directory, 0755) == 0);
+        (void)umask(previous_umask);
+    }
     options.directory = directory;
     assert(sn_scan_db_open(&options, error, sizeof(error)) == NULL);
     assert(strstr(error, "no group/other access") != NULL);

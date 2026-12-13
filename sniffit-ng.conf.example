@@ -5,23 +5,31 @@ startup_delay_ms = 4000
 # Wait for Space instead of using the timed delay.
 startup_wait_for_space = false
 
+# One acknowledgment covers every sensitive built-in decoder mode: payload
+# inspection, raw decoder modes, packet/header hex, and CVE request inspection.
+# Remove the leading "# " to make it active before enabling those features.
+# ## User acknowledges built-in decoding, raw headers, payload display, packet bytes, and CVE request inspection may expose sensitive data and is authorized for this network.
+
 # Payload inspection is disabled unless explicitly enabled.
 inspect_payloads = false
 
 # Full Decode shows complete captured packet bytes for TCP/23 flows in hex.
 # It retains at most 8 recent frames in memory and may expose credentials.
 full_decode = false
-# To enable, make this exact acknowledgment active as well.
-# ## User acknowledges Telnet hex display can expose credentials and private traffic.
 
 # Optional UDP/5353 packet hex in flow details; independent of TCP/23.
 mdns_full_decode = false
-# ## User acknowledges mDNS hex display can expose private device and service names.
 
 # sniffit-scancap only: scan packet hex in flow details, plus the first 64 IPv4
 # bytes of each recorded observation in the scan database.
 scan_full_decode = false
-# ## User acknowledges scancap stores and displays packet bytes from unauthenticated sources.
+
+# Passive CVE-2026-142748 request-attempt detection for HTTP on TCP/80.
+# Ordinary TLS/443 application data remains encrypted and unevaluated.
+enable_cve_2026_142748_detection = false
+# Optional owner-only JSONL alert log; empty disables persistent CVE alerts.
+cve_detection_log =
+
 
 # External IP lookup is disabled unless explicitly enabled. If the selected
 # interface has an RFC 1918 IPv4 address, enabling this sends one HTTPS request
@@ -49,12 +57,13 @@ hide_protocol = icmp
 # priority_log_keep = 7
 
 # Enable statically linked researcher-supplied protocol extensions.
-# Compiled extension code is trusted executable code and is not sandboxed.
+# A second acknowledgment covers trusted native external plugin code.
+# ## User acknowledges external decoder plugins are trusted native code and may inspect all captured packet data.
 tainted_extensions = false
 
-# Decoder keys accept "raw" or "simplified". Researcher-supplied extensions
-# for every module require tainted_extensions = true; native extensions are
-# trusted in-process code, not sandboxed. Built-in summaries need no taint opt-in.
+# Decoder keys accept "raw" or "simplified". Raw modes and sensitive built-in
+# decoding require the single decode acknowledgment above. Researcher-supplied
+# extensions require tainted_extensions plus the external plugin acknowledgment.
 icmp = simplified
 igmp = simplified
 tcp = simplified
@@ -74,8 +83,3 @@ radius = simplified
 vrrp = simplified
 telnet = simplified
 ssh = simplified
-
-# To acknowledge payload inspection, enable the option and make the next line active
-# by removing its leading '# ' characters. This acknowledgment is stored in this
-# config file and will not be prompted on every run.
-# ## User has acknowledged to behave ethically and inspect only authorized traffic.

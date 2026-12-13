@@ -189,25 +189,27 @@ bool sn_config_validate_inspection_options(
         set_error(error_buffer, error_buffer_size, "missing configuration", 0U);
         return false;
     }
-    if (config->inspect_payloads && !config->payload_display_acknowledged) {
+    if ((config->inspect_payloads || config->full_decode ||
+         config->mdns_full_decode || config->scan_full_decode ||
+         config->cve_2026_142748_detection) && !config->decode_acknowledged) {
         set_error(error_buffer, error_buffer_size,
-                  "inspect_payloads requires the active ethical acknowledgment comment", 0U);
-        return false;
-    }
-    if (config->full_decode && !config->full_decode_acknowledged) {
-        set_error(error_buffer, error_buffer_size,
-                  "full_decode requires the active sensitive-data acknowledgment comment",
+                  "detailed built-in decoding, payload display, packet bytes, and CVE request inspection require the active decode acknowledgment comment",
                   0U);
         return false;
     }
-    if (config->mdns_full_decode && !config->mdns_full_decode_acknowledged) {
-        set_error(error_buffer, error_buffer_size,
-                  "mdns_full_decode requires the active sensitive-data acknowledgment comment", 0U);
-        return false;
+    for (size_t index = 0U; index < SN_DECODER_MODULE_COUNT; ++index) {
+        if (config->decoder_modes[index] == SN_DECODER_RAW &&
+            !config->decode_acknowledged) {
+            set_error(error_buffer, error_buffer_size,
+                      "raw decoder modes require the active decode acknowledgment comment",
+                      0U);
+            return false;
+        }
     }
-    if (config->scan_full_decode && !config->scan_full_decode_acknowledged) {
+    if (config->tainted_extensions && !config->external_plugins_acknowledged) {
         set_error(error_buffer, error_buffer_size,
-                  "scan_full_decode requires the active sensitive-data acknowledgment comment", 0U);
+                  "tainted_extensions requires the active external plugin acknowledgment comment",
+                  0U);
         return false;
     }
     if (error_buffer != NULL && error_buffer_size > 0U) {
@@ -230,12 +232,14 @@ bool sn_config_load_file(const char *path,
     bool full_decode_setting_seen = false;
     bool mdns_full_decode_setting_seen = false;
     bool scan_full_decode_setting_seen = false;
+    bool cve_detection_setting_seen = false;
     bool external_address_setting_seen = false;
     bool raw_flows_setting_seen = false;
     bool tainted_extensions_setting_seen = false;
     bool ui_priority_setting_seen = false;
     bool hide_protocol_setting_seen = false;
     bool priority_log_setting_seen = false;
+    bool cve_detection_log_setting_seen = false;
     bool priority_log_max_mb_seen = false;
     bool priority_log_keep_seen = false;
     bool decoder_setting_seen[SN_DECODER_MODULE_COUNT] = {false};
@@ -266,20 +270,12 @@ bool sn_config_load_file(const char *path,
         if (text[0] == '\0') {
             continue;
         }
-        if (strcmp(text, SN_CONFIG_PAYLOAD_ACK_COMMENT) == 0) {
-            config->payload_display_acknowledged = true;
+        if (strcmp(text, SN_CONFIG_DECODE_ACK_COMMENT) == 0) {
+            config->decode_acknowledged = true;
             continue;
         }
-        if (strcmp(text, SN_CONFIG_FULL_DECODE_ACK_COMMENT) == 0) {
-            config->full_decode_acknowledged = true;
-            continue;
-        }
-        if (strcmp(text, SN_CONFIG_MDNS_FULL_DECODE_ACK_COMMENT) == 0) {
-            config->mdns_full_decode_acknowledged = true;
-            continue;
-        }
-        if (strcmp(text, SN_CONFIG_SCAN_FULL_DECODE_ACK_COMMENT) == 0) {
-            config->scan_full_decode_acknowledged = true;
+        if (strcmp(text, SN_CONFIG_PLUGIN_ACK_COMMENT) == 0) {
+            config->external_plugins_acknowledged = true;
             continue;
         }
         if (text[0] == '#') {
@@ -368,6 +364,20 @@ bool sn_config_load_file(const char *path,
                               "scan_full_decode must be true or false", line_number);
                     return false;
                 }
+            } else if (strcmp(key, "enable_cve_2026_142748_detection") == 0 &&
+                       !cve_detection_setting_seen) {
+                cve_detection_setting_seen = true;
+                if (strcmp(value, "true") == 0) {
+                    config->cve_2026_142748_detection = true;
+                } else if (strcmp(value, "false") == 0) {
+                    config->cve_2026_142748_detection = false;
+                } else {
+                    fclose(stream);
+                    set_error(error_buffer, error_buffer_size,
+                              "enable_cve_2026_142748_detection must be true or false",
+                              line_number);
+                    return false;
+                }
             } else if (strcmp(key, "resolve_external_addr") == 0 &&
                        !external_address_setting_seen) {
                 external_address_setting_seen = true;
@@ -430,6 +440,19 @@ bool sn_config_load_file(const char *path,
                 }
                 (void)snprintf(config->priority_log_path,
                                sizeof(config->priority_log_path), "%s", value);
+            } else if (strcmp(key, "cve_detection_log") == 0 &&
+                       !cve_detection_log_setting_seen) {
+                cve_detection_log_setting_seen = true;
+                if (value[0] != '\0' &&
+                    (value[0] != '/' || strlen(value) >= SN_PRIORITY_LOG_PATH_CAPACITY)) {
+                    fclose(stream);
+                    set_error(error_buffer, error_buffer_size,
+                              "cve_detection_log must be empty or an absolute path",
+                              line_number);
+                    return false;
+                }
+                (void)snprintf(config->cve_detection_log_path,
+                               sizeof(config->cve_detection_log_path), "%s", value);
             } else if (strcmp(key, "priority_log_max_mb") == 0 &&
                        !priority_log_max_mb_seen) {
                 char *end = NULL;

@@ -19,6 +19,7 @@ struct sn_ui_startup_options {
     bool promiscuous_capture;
     bool scan_database;
     bool scan_hex;
+    bool cve_2026_142748_detection;
 };
 
 enum sn_ui_startup_result {
