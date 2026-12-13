@@ -17,9 +17,17 @@ ctest --test-dir build --output-on-failure
 
 ## Executive Summary
 
-Sniffit NG is a lightweight terminal network monitor and packet analyzer. Watch a network interface live or open a saved capture. Sniffit groups packets into connections, shows traffic in both directions, and displays selected details about supported protocols. This can help you see whether a connection attempt received a reply and where an exchange may have stopped. It cannot prove that an application worked or determine whether traffic is malicious.
+Sniffit NG 0.1.7 is a lightweight terminal network monitor and packet analyzer. Watch a network interface live or open a saved capture. Sniffit groups packets into connections, shows traffic in both directions, and displays selected details about supported protocols. This can help you see whether a connection attempt received a reply and where an exchange may have stopped. It cannot prove that an application worked or determine whether traffic is malicious.
 
 Use Sniffit NG only on systems and networks you own or have permission to monitor. Normal display shows summaries, not packet contents. Packet recording and payload viewing are separate, opt-in features with privacy checks.
+
+### Recent updates in 0.1.7
+
+- Local outbound ICMP echo traffic is grouped into one session, with bounded echo history and direction-aware packet counts.
+- TCP/23 Telnet packet hex can include a printable ASCII gutter, while control and high-bit bytes are shown as dots.
+- Opt-in, packet-local CVE-2026-142748 / NemesIIS request-attempt detection is available with owner-only JSONL alert logging. Matches are labeled as suspicious or attempted activity, never as proven exploitation.
+- The 0.1.7 release includes the standalone `sniffit-scancap` SQLite frontend and brings together the IPv4 monitor, ARP observer, focused service profiles, and offline analysis tools on `main`.
+- Test-owned large flow and monitor fixtures are heap-backed or static-backed in ASan/UBSan builds so the focused suites exercise behavior instead of overflowing the test stack.
 
 ## Screenshots
 
@@ -32,7 +40,7 @@ Use Sniffit NG only on systems and networks you own or have permission to monito
 - Live capture and saved pcap files on Ethernet and Linux cooked v1 (SLL) links.
 - IPv4 connections, packet counts, traffic rates, address and port filters, and packet error counts.
 - Short summaries for TCP, UDP, Telnet negotiation/control, HTTP/1.x, TLS records, DNS and mDNS/DNS-SD, DHCPv4/BOOTP, NTP, SNMP, Syslog, RADIUS, TACACS+, QUIC, RTP/RTCP, ICMP, IGMP, VRRP, GRE outer headers, OSPFv2 headers, and complete packet-local BGP message headers.
-- mDNS on UDP/5353 is decoded by default into bounded question and resource-record summaries. TXT values are printable-sanitized and capped; regular DNS/53 TXT values remain hidden. Full mDNS packet hex requires `mdns_full_decode = true` and its separate sensitive-data acknowledgment. Native mDNS uses link-local multicast and does not cross subnets or VLANs without a reflector or proxy. Enterprise networks commonly restrict it; where permitted or reflected, service names and TXT metadata are visible. Capture only networks you are authorized to monitor.
+- mDNS on UDP/5353 is decoded by default into bounded question and resource-record summaries. TXT values are printable-sanitized and capped; regular DNS/53 TXT values remain hidden. Full mDNS packet hex requires `mdns_full_decode = true` and the shared sensitive-data decode acknowledgment. Native mDNS uses link-local multicast and does not cross subnets or VLANs without a reflector or proxy. Enterprise networks commonly restrict it; where permitted or reflected, service names and TXT metadata are visible. Capture only networks you are authorized to monitor.
 - Press `5` to filter by `tcp`, `udp`, `icmp`, `igmp`, `vrrp`, `bgp`, `dhcp4`, `gre`, `ospf2`, or `all`. BGP and DHCPv4 match their transport ports; selecting them does not require each packet to contain a complete protocol message.
 - A terminal view with connection details, basic source/destination filters, and configurable TCP/UDP priority ports.
 - A shared startup checklist shows enabled and disabled capture, privacy and extension settings before the TUI starts.
@@ -74,7 +82,7 @@ The checklist reflects the effective settings for this run. Config options belon
 | Payload inspection | `inspect_payloads = true` and the decode acknowledgment below | Bounded in-memory inspection; not persistent logging. |
 | Telnet packet hex | `full_decode = true` and the decode acknowledgment below | May contain cleartext credentials and private data. |
 | mDNS packet hex | `mdns_full_decode = true` and the decode acknowledgment below | May reveal private device and service names. |
-| Native extensions | `tainted_extensions = true` and the external-plugin acknowledgment below | Trusted native code; not sandboxed. |
+| External plugins | `tainted_extensions = true` and the external-plugin acknowledgment below | Trusted native code; not sandboxed. |
 | Payload logging | `--payload-logging` (optionally `--payload-log /absolute/path`) | CLI-only; requires interactive authorization each run. |
 | Packet recording | `--write-pcap FILE` | CLI-only; requires interactive authorization each run. |
 | Priority port log | `priority_log = /absolute/path.jsonl` | Also requires a nonempty `ui_priority`; records matching inbound TCP/UDP headers. |
@@ -102,17 +110,19 @@ This repository is licensed under the Apache License 2.0; see [LICENSE](LICENSE)
 
 ## Build and test
 
-Requirements: C17 compiler, CMake 3.16 or newer, pkg-config, and libpcap, ncursesw, and libcurl development files.
+Requirements: C17 compiler, CMake 3.16 or newer, pkg-config, and libpcap, ncursesw, libcurl, and SQLite development files.
 
 ```sh
 cmake -S . -B build -DSNIFFIT_NG_ENABLE_SANITIZERS=ON
-cmake --build build
+cmake --build build --target apps
 ctest --test-dir build --output-on-failure
 ./build/sniffit-ng --help
 ./build/sniffit-ng --read-pcap capture.pcap
 ./build/sniffit-ng --inspect-pcap capture.pcap
 sudo ./build/sniffit-ng --interface lo
 ```
+
+The Clang and GCC package suites currently register 33 tests; 32 runnable tests pass, and the loopback live-capture test is skipped when the environment has no authorized raw-capture capability. Live loopback verification is not replaced by synthetic or replay tests.
 
 `--inspect-pcap FILE` prints packet-by-packet capture lengths, timestamps, supported link-layer source metadata, IPv4 endpoint claims, TCP flags, and hexadecimal IPv4/TCP headers. It does not print packet payloads. The IPv4 source is not authenticated; Ethernet source addresses identify only the local link, and Ethernet pcaps do not record ingress versus egress direction. Linux cooked v1 records include their packet-type direction when available. TCP checksum values are shown but not validated. This is an offline diagnostic mode and does not alter or restart a live capture.
 
