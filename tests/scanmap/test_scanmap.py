@@ -55,6 +55,48 @@ def write_log(directory):
 
 
 class ParseTests(unittest.TestCase):
+    def test_sessions_daily_recurrence_and_legacy_records(self):
+        first = "a" * 32
+        second = "b" * 32
+        packet = json.loads(LOG_LINES[0])
+        records = [
+            {"type": "session_start", "session": first, "started_unix": 100, "source": "live"},
+            dict(packet, session=first, session_started_unix=100, session_source="live"),
+            {"type": "session_end", "session": first, "ended_unix": 110, "elapsed_ms": 10000},
+            {"type": "session_start", "session": second, "started_unix": 120, "source": "replay"},
+            dict(packet, ts="2026-11-02T00:00:00.000Z", session=second,
+                 session_started_unix=120, session_source="replay"),
+            packet,
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "sessions.jsonl")
+            with open(path, "w", encoding="utf-8") as stream:
+                stream.write("\n".join(json.dumps(record) for record in records) + "\n")
+            sources, stats = scanmap.parse_log([path])
+        self.assertEqual(stats["malformed"], 0)
+        self.assertEqual(stats["metadata_records"], 3)
+        self.assertEqual(stats["sessions"][first]["elapsed_ms"], 10000)
+        self.assertNotIn("end_observed", stats["sessions"][second])
+        self.assertEqual(sources[GLOBAL]["days"]["2026-11-01"]["packets"], 2)
+        self.assertEqual(sources[GLOBAL]["days"]["2026-11-02"]["sessions"], {second: 1})
+        self.assertEqual(sources[GLOBAL]["sessions"], {first: 1, second: 1})
+        self.assertEqual(sources[GLOBAL]["unknown_session_packets"], 1)
+
+    def test_end_record_recovers_session_when_start_was_rotated(self):
+        session_id = "c" * 32
+        record = {"type": "session_end", "session": session_id, "started_unix": 100,
+                  "source": "live", "ended_unix": 105, "elapsed_ms": 5000}
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "end.jsonl")
+            with open(path, "w", encoding="utf-8") as stream:
+                stream.write(json.dumps(record) + "\n")
+            sources, stats = scanmap.parse_log([path])
+        self.assertEqual(sources, {})
+        self.assertEqual(stats["sessions"][session_id]["started_unix"], 100)
+        self.assertEqual(stats["sessions"][session_id]["source"], "live")
+        self.assertTrue(stats["sessions"][session_id]["end_observed"])
+        self.assertNotIn("start_observed", stats["sessions"][session_id])
+
     def test_aggregates_and_skips_malformed(self):
         with tempfile.TemporaryDirectory() as directory:
             sources, stats = scanmap.parse_log([write_log(directory)])
@@ -68,8 +110,24 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(google["last_seen"], "2026-11-01T21:12:06.100Z")
 
     def test_classification_threshold(self):
-        self.assertEqual(scanmap.classify({"packets": 20}, 20), "sustained")
-        self.assertEqual(scanmap.classify({"packets": 3}, 20), "probe")
+        self.assertEqual(scanmap.classify({"packets": 20}, 20), "high-count")
+        self.assertEqual(scanmap.classify({"packets": 3}, 20), "low-count")
+
+    def test_mermaid_daily_sessions_and_private_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sources, _ = scanmap.parse_log([write_log(directory)])
+            output = os.path.join(directory, "map.geojson")
+            scanmap.write_text_atomic(output, "{}")
+            self.assertEqual(os.stat(output).st_mode & 0o777, 0o600)
+            self.assertEqual(scanmap.write_daily_mermaid(directory, sources), ["2026-11-01"])
+            path = os.path.join(directory, "scanmap-2026-11-01.mmd")
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+            with open(path, encoding="utf-8") as stream:
+                diagram = stream.read()
+            self.assertIn('8.8.8.8 (claimed source IP)', diagram)
+            self.assertIn('unknown session: 2 packets', diagram)
+            with self.assertRaises(FileExistsError):
+                scanmap.write_daily_mermaid(directory, sources)
 
 
 class RotationTests(unittest.TestCase):
@@ -217,6 +275,52 @@ class MainTests(unittest.TestCase):
         self.assertEqual(feature["properties"]["rdap"]["abuse_email"], "abuse@example.net")
         self.assertEqual(data["summary"]["located"], 1)
         self.assertEqual({p["ip"] for p in data["unlocated"]}, {GLOBAL2, PRIVATE})
+
+    def test_html_report_is_private_and_escapes_untrusted_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = write_log(directory)
+            output = os.path.join(directory, "report.html")
+            unsafe = dict(IPWHOIS, city="</script><script>bad()</script>")
+            code = scanmap.main([log, "-o", os.path.join(directory, "map.json"),
+                                 "--html", output, "--lookup", "ipwhois", "--yes",
+                                 "--min-interval", "0", "--cache", os.path.join(directory, "cache")],
+                                fetch=lambda url, timeout: unsafe, stderr=io.StringIO())
+            self.assertEqual(code, 0)
+            self.assertEqual(os.stat(output).st_mode & 0o777, 0o600)
+            with open(output, encoding="utf-8") as stream:
+                html = stream.read()
+            self.assertNotIn("</script><script>bad()", html)
+            self.assertIn("\\u003c/script>", html)
+            self.assertIn("connect-src 'none'", html)
+            self.assertIn("Natural Earth", html)
+
+    def test_refuses_to_overwrite_input_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = write_log(directory)
+            with open(log, encoding="utf-8") as stream:
+                original = stream.read()
+            error = io.StringIO()
+            self.assertEqual(scanmap.main([log, "-o", log], stderr=error), 1)
+            self.assertIn("input logs", error.getvalue())
+            with open(log, encoding="utf-8") as stream:
+                self.assertEqual(stream.read(), original)
+
+    def test_refuses_two_outputs_to_stdout(self):
+        error = io.StringIO()
+        self.assertEqual(scanmap.main(["unused.jsonl", "-o", "-", "--html", "-"],
+                                      stderr=error), 1)
+        self.assertIn("stdout", error.getvalue())
+
+    def test_invalid_coordinates_are_unlocated(self):
+        sources = {GLOBAL: {"packets": 1, "syn_packets": 1, "ports": {},
+                            "first_seen": "2026-11-01T00:00:00.000Z",
+                            "last_seen": "2026-11-01T00:00:00.000Z", "days": {},
+                            "sessions": {}, "unknown_session_packets": 1}}
+        stats = {"records": 1, "malformed": 0, "metadata_records": 0, "sessions": {}}
+        collection = scanmap.build_geojson(sources, {GLOBAL: {"ipwhois": {
+            "latitude": float("nan"), "longitude": 5}}}, 20, stats)
+        self.assertEqual(collection["features"], [])
+        self.assertEqual(len(collection["unlocated"]), 1)
 
 
 if __name__ == "__main__":

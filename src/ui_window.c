@@ -1,5 +1,8 @@
 #include "sniffit_ng/ui_window.h"
+#include "sniffit_ng/scan_classify.h"
 
+#include <arpa/inet.h>
+#include <netdb.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -164,11 +167,45 @@ const char *sn_ui_port_service_name(uint8_t protocol, uint16_t port)
         case 123U: return "NTP";
         case 161U: return "SNMP";
         case 443U: return "QUIC";
+        case 1900U: return "SSDP";
         case 5353U: return "mDNS";
         default: return NULL;
         }
     }
     return NULL;
+}
+
+bool sn_ui_resolve_service_name(uint8_t protocol, uint16_t port, char *name, size_t capacity)
+{
+    const char *service;
+    size_t length;
+
+    if (name == NULL || capacity == 0U) {
+        return false;
+    }
+    name[0] = '\0';
+    if (port == 0U || (protocol != 6U && protocol != 17U)) {
+        return false;
+    }
+    service = sn_ui_port_service_name(protocol, port);
+    if (service == NULL) {
+        const struct servent *entry = getservbyport(htons(port), protocol == 6U ? "tcp" : "udp");
+        if (entry == NULL || entry->s_name == NULL) {
+            return false;
+        }
+        service = entry->s_name;
+    }
+    for (length = 0U; length < capacity && service[length] != '\0'; ++length) {
+        unsigned char byte = (unsigned char)service[length];
+        if (byte < 0x21U || byte > 0x7eU) {
+            return false;
+        }
+    }
+    if (length == 0U || length == capacity) {
+        return false;
+    }
+    memcpy(name, service, length + 1U);
+    return true;
 }
 
 static bool endpoint_matches(const struct sn_flow_endpoint *endpoint,
@@ -181,17 +218,74 @@ static bool endpoint_matches(const struct sn_flow_endpoint *endpoint,
            (!port_enabled || endpoint->port == port);
 }
 
+const char *sn_ui_service_profile_name(enum sn_ui_service_profile profile)
+{
+    switch (profile) {
+    case SN_UI_SERVICE_GENERAL: return "general";
+    case SN_UI_SERVICE_DNS: return "DNS / mDNS";
+    case SN_UI_SERVICE_LAN: return "LAN IPv4";
+    case SN_UI_SERVICE_ROUTING: return "routing";
+    case SN_UI_SERVICE_SCAN: return "scan / trace";
+    default: return "unknown";
+    }
+}
+
+static bool flow_has_port(const struct sn_flow *flow, uint16_t port)
+{
+    return flow->endpoints[0].port == port || flow->endpoints[1].port == port;
+}
+
+static bool matches_service_profile(const struct sn_flow *flow,
+                                   enum sn_ui_service_profile profile)
+{
+    switch (profile) {
+    case SN_UI_SERVICE_GENERAL:
+        return true;
+    case SN_UI_SERVICE_DNS:
+        return ((flow->protocol == 6U || flow->protocol == 17U) && flow_has_port(flow, 53U)) ||
+               (flow->protocol == 17U && flow_has_port(flow, 5353U));
+    case SN_UI_SERVICE_LAN:
+        return flow->protocol == 1U || flow->protocol == 2U || flow->protocol == 112U ||
+               (flow->protocol == 6U && flow_has_port(flow, 53U)) ||
+               (flow->protocol == 17U &&
+                (flow_has_port(flow, 53U) || flow_has_port(flow, 67U) ||
+                 flow_has_port(flow, 68U) || flow_has_port(flow, 123U) ||
+                 flow_has_port(flow, 1900U) || flow_has_port(flow, 5353U)));
+    case SN_UI_SERVICE_ROUTING:
+        return (flow->protocol == 6U && flow_has_port(flow, 179U)) ||
+               flow->protocol == 47U || flow->protocol == 89U;
+    case SN_UI_SERVICE_SCAN:
+        /* SYN flows drop out once TCP payload shows a real session. */
+        return (flow->scan_kinds & ~sn_scan_kind_bit(SN_SCAN_TCP_SYN)) != 0U ||
+               ((flow->scan_kinds & sn_scan_kind_bit(SN_SCAN_TCP_SYN)) != 0U &&
+                !flow->tcp_payload_seen);
+    default:
+        return false;
+    }
+}
+
 bool sn_ui_flow_matches(const struct sn_flow *flow,
                         const struct sn_ui_flow_filter *filter)
 {
     if (flow == NULL || filter == NULL) {
         return false;
     }
+    if (!matches_service_profile(flow, filter->service_profile)) {
+        return false;
+    }
     if (filter->protocol_enabled) {
         if (flow->protocol != filter->protocol) {
             return false;
         }
-    } else if (!filter->show_all_protocols) {
+        if (filter->protocol_port_first != 0U &&
+            !((flow->endpoints[0].port >= filter->protocol_port_first &&
+               flow->endpoints[0].port <= filter->protocol_port_last) ||
+              (flow->endpoints[1].port >= filter->protocol_port_first &&
+               flow->endpoints[1].port <= filter->protocol_port_last))) {
+            return false;
+        }
+    } else if (!filter->show_all_protocols &&
+               filter->service_profile != SN_UI_SERVICE_SCAN) {
         for (size_t index = 0U; index < filter->hidden_protocol_count &&
                                 index < SN_CONFIG_HIDE_PROTOCOL_CAPACITY; ++index) {
             if (flow->protocol == filter->hidden_protocols[index]) {

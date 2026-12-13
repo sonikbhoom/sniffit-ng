@@ -2,7 +2,7 @@
 
 ## Goal
 
-Build a separate, defensive C successor to Sniffit that preserves its useful curses workflow while removing the legacy memory-safety, privilege, and reliability problems. Verified long-running stability is a core product goal alongside safe packet handling and a clear, usable curses interface; do not claim readiness without measured soak evidence. Keep successor work in the independent nested repository `/home/sonik/src/sniffit/sniffit-ng`; the legacy application remains under `/home/sonik/src/sniffit/sniffit-legacy`.
+Build a separate, defensive C successor to Sniffit that preserves its useful curses workflow while removing the legacy memory-safety, privilege, and reliability problems. Evolve it into a family of service-focused tools backed by shared capture, parsing, flow, policy, and UI components, so home users and network professionals can select the view that fits their task without duplicating core code. Verified long-running stability is a core product goal alongside safe packet handling and a clear, usable curses interface; do not claim readiness without measured soak evidence. Keep successor work in the independent nested repository `/home/sonik/src/sniffit/sniffit-ng`; the legacy application remains under `/home/sonik/src/sniffit/sniffit-legacy`.
 
 ## Evidence Driving the Work
 
@@ -17,6 +17,72 @@ The source review found packet parsing that does not receive or check libpcap's 
 - Treat long-running stability as a primary design pillar: bound retained state and resource use, keep monitoring lightweight, and verify the exact baseline build over sustained operation before making stability claims. Keep experimental builds separate from a running soak baseline.
 - Keep policy independent of low-level capture and terminal details. In C, use small structs and function interfaces where they provide real boundaries; avoid a pattern or abstraction quota.
 - Leave the legacy source intact and use offline fixtures/local test traffic for development.
+
+## Service-Oriented Toolset Objective
+
+Move from one general-purpose executable toward focused service entry points that share the existing `sniffit-ng` libraries and safety controls. A focused binary is a profile over shared components, not a copied parser or a separately improvised capture implementation. Users may still use the general monitor when they need cross-protocol context.
+
+`arpwatch-ng-tui` is a deliberate companion tool, not a pending service profile or integration gap. It remains a low-level, receive-only observer for seeing which IPv4 peers are exchanging ARP claims and requests in real time or in a saved capture. Keep its bounded ARP analysis, host view, and logging focused on that link-layer job.
+
+```mermaid
+flowchart TD
+	Operator["Home user or network professional"] --> Tools
+
+	subgraph Tools["IPv4-focused entry points, shared implementation"]
+		General["sniffit-ng<br/>general flow monitor"]
+		DNS["sniffit-dns<br/>DNS, mDNS, DNS-SD"]
+		LAN["sniffit-lan<br/>IPv4 LAN services"]
+		Routing["sniffit-routing<br/>IGMP, OSPF, BGP, GRE"]
+	end
+
+	Tools --> Core
+
+	ARP["arpwatch-ng-tui<br/>ARP replay and live monitor"] --> ARPCore
+
+	subgraph ARPCore["ARP observer backend, reusing capture primitives"]
+		ARPReplay["Offline pcap or authorized live capture"] --> ARPState["Bounded ARP parser, analysis, and logging"] --> ARPUI["ARP TUI and host summaries"]
+	end
+
+	subgraph Core["Shared sniffit core"]
+		Capture["Authorized live capture or offline pcap"]
+		Parse["Bounded link, IP, TCP, UDP parsing"]
+		Select["Capture/display filters and service dispatch"]
+		Decode["Built-in protocol decoders"]
+		Policy["Field display, payload consent, retention policy"]
+		Output["TUI, concise text, structured output"]
+		Capture --> Parse --> Select --> Decode --> Policy --> Output
+	end
+
+	subgraph DecodeModes["Decoder scope"]
+		Clear["Visible unencrypted fields<br/>bounded structured summaries"]
+		Metadata["TLS/HTTPS and SSH<br/>visible handshake metadata only"]
+		NoDecrypt["Encrypted content remains opaque"]
+		Raw["Full payload/packet bytes<br/>separate explicit opt-in"]
+	end
+
+	Decode --> Clear
+	Decode --> Metadata
+	Decode --> Raw
+	Metadata --> NoDecrypt
+```
+
+### Migration Roadmap
+
+1. **Finish and characterize current summaries.** Keep the general monitor working while adding useful bounded summaries to supported protocol paths. Test valid, truncated, malformed, and unrecognized records from generated pcaps. Do not equate a port label with confirmed protocol identification.
+2. **Make disclosure policy explicit per data class.** Structured protocol fields should be available by default on authorized captures when they are bounded and useful. Keep full payload/packet hex, persistent payload logging, and collection of credentials or private content off by default and separately authorized. For mDNS/DNS-SD specifically, review the captured stable identifiers and TXT values; define a documented allowlist/redaction policy so useful service, model, and endpoint information can be retained without casually displaying every identifier.
+3. **Extract reusable service profiles.** Initial CMake frontends now build as `sniffit-dns`, `sniffit-lan`, and `sniffit-routing` over the same IPv4 capture/parser/flow/UI libraries. The DNS profile includes DNS over TCP/UDP and mDNS/DNS-SD over UDP/5353. Their profiles filter the displayed flows; they do not narrow capture or accounting. Current IPv6 mDNS is therefore not visible yet. `sniffit-lan` covers supported IPv4 LAN flows; ARP remains the separate low-level observer described above, not a feature this profile is expected to absorb. Next verify profile selection through each executable and installed package; then decide whether additional configuration/output differences justify profile-specific defaults.
+4. **Add protocol families by prerequisites.** Extend the current Ethernet/IPv4 path first. Add IPv6 parsing before DHCPv6/OSPFv3, and non-IP Ethernet dispatch before LACP/MPLS. Add bounded TCP reassembly only when a concrete packet-split protocol need justifies its memory, timeout, and test complexity.
+5. **Keep encrypted protocols useful without decryption.** Add only packet-visible SSH and TLS/HTTPS metadata such as banners, negotiation/version fields, and supported handshake metadata. Do not decrypt, recover secrets, or infer protected application content.
+6. **Package profiles as a coherent product.** Install a general tool plus focused entry points from one shared build, with per-profile defaults and optional common config. Verify packages and `--help` on clean target distributions; avoid maintaining duplicate binaries that drift in parser, privilege, or privacy behavior.
+
+### Service-Tool Acceptance Criteria
+
+- Every focused executable is a thin profile over shared capture/parser/flow libraries; no protocol parser is copied between binaries.
+- Selecting a profile limits displayed/decoded traffic but does not silently alter unrelated capture behavior. The user can choose authorized live capture or offline fixtures.
+- Built-in structured summaries are bounded, sanitized, and tested. TLS/SSH payloads remain encrypted and opaque; no active probing or packet generation is added.
+- Raw packet bytes and payload logging remain distinct opt-ins with visible warnings, explicit acknowledgments, bounded retention, and tests for clearing/disabling behavior.
+- The general app and each focused profile produce equivalent decoder output for the same synthetic pcaps. CI builds all profiles and exercises decoder, configuration, privilege, and PTY behavior.
+- Service-name lookups are labels from configured/system databases, not proof that the traffic is the named protocol.
 
 ## Delivery Stages
 
@@ -115,10 +181,12 @@ This is the canonical list of open project work. Add newly agreed TODOs here und
 | [ ] | Adopt the detail-panel key convention in the `sniffit-ng` flow detail panel (already used by the ARP viewer): the arrow keys and `j`/`k` keep controlling the capture list selection while the panel is open, and `PgUp`/`PgDn` (plus `Home`/`End`) scroll the panel contents, which today closes on any key other than `j`/`k`/`n`. Use plain keys only (never `Shift+PgUp`/`Shift+PgDn`, which terminals reserve for scrollback), keep `Ctrl-L` as a full repaint, and cover it with PTY tests that assert whole-screen snapshots. |
 | [ ] | Expand corpus-backed fuzzing, malformed-pcap coverage, and privilege/capability tests across supported Linux environments. |
 | [ ] | Add an opt-in scanner monitor as its own decode module (separate source file, like `decode_ssh.c`). `monitor_scan_ip = 22/tcp,23/tcp` takes the same protocol-qualified port list format as `ui_priority` and names the destination ports to watch. The module collects non-local IPv4 sources that send SYN packets with no payload to a watched port and then vanish (no completed handshake or further traffic within a defined window), keeping them in a bounded, deduplicated in-memory set. If enabled in config (existing name `investigate_scanners = true`; confirm the final key name), it also performs bounded, rate-limited, cached WHOIS/geolocation lookups via a documented provider such as ipwhois.io. Define what counts as vanished, window length, log retention, third-party disclosure (lookups send observed addresses to the provider; off by default), lookup limits/failure behavior, and fixture-only tests; never make automated tests contact the provider. Treat collected addresses as unauthenticated claims because SYN-only sources can be spoofed. Stay receive-only: no probing of the collected addresses. | Partially delivered: `priority_log` JSONL writer plus offline `scripts/sniffit-ng-scanmap.py` (opt-in RDAP/ipwho.is lookups, GeoJSON); the in-UI scanner module remains open.
+| [ ] | Extend the offline scanmap viewer toward optional live-session visualization and evidence correlation. Session-aware priority logs, private offline HTML/GeoJSON, and daily Mermaid exports are in local development; source-IP recurrence is not authenticated host identity or proof of scanning. Keep network lookups opt-in and retain unknown/crash/rotation gaps. Defer integrating other tools and Snort rule interpretation to a separately scoped project and do not infer signatures from priority-log headers alone. |
 | [ ] | Add bounded passive SSH/TCP 22 connection metadata decoding for plaintext identification banners and pre-encryption key-exchange offers. Never attempt to decrypt or infer user-authentication credentials; usernames/passwords are encrypted after key exchange and identity investigation belongs in authorized endpoint authentication logs. |
 | [ ] | Define and implement a small, explicitly mapped legacy CLI/config compatibility subset; preserve only validated, safe behavior. |
 | [ ] | Add selected summary/dump output modes. Keep payload output disabled unless its existing authorization and privacy gates are satisfied. |
 | [ ] | Add CPack generation/content checks to CI and verify install/remove on disposable Debian and RPM systems. RPM transaction testing and native Debian validation remain outstanding. |
+| [ ] | Fix libpcap compatibility in release packages. Kali QA reported that the 0.1.4 DEB needs `libpcap.so.1`, while Kali provides `libpcap.so.0.8`. Verify both executables' ELF `NEEDED` entries and the generated DEB dependencies. Build against the target distro's libpcap and let CPack derive matching dependencies; changing package metadata alone cannot fix an ELF SONAME mismatch. Check for the same issue on supported RPM distros and smoke-test both installed commands with `--help` on clean target systems. Do not substitute a SONAME symlink. |
 | [ ] | Decide on a project license before inviting reuse or distributing packages for general use. |
 | [ ] | Obtain qualified legal review of authorized-use and anti-circumvention policy, including the DMCA warning, before broad distribution. |
 
@@ -135,6 +203,8 @@ This is the canonical list of open project work. Add newly agreed TODOs here und
 | [x] | Default UI priority ports `22/tcp` and `23/tcp` are highlighted red and sorted first, regardless of traffic direction. |
 
 ### Protocol Decoding Features
+
+- The IPv4 pass extends the ICMPv4, IGMP, and DHCPv4 summaries and adds default built-in GRE outer-header, OSPFv2 header, and packet-local BGP header summaries. Option 5 selects these flows. Deeper OSPF/BGP fields, BGP TCP reassembly, and GRE inner-packet decoding remain open. DHCPv6 and OSPFv3 still need IPv6 flow support; LACP and MPLS still need non-IP Ethernet flow support before they can be offered as selectors.
 
 | Status | Task |
 | --- | --- |
@@ -180,3 +250,22 @@ The capture/parser foundation is currently Ethernet plus IPv4. Prioritize decode
 Each remaining backlog entry has an isolated placeholder source module under `src/decode_*.c`. These stubs are compiled but deliberately not called by the active dispatcher; they return "not decoded" and do not claim protocol support. Replace a stub only when its parser prerequisites and focused malformed/truncated fixtures are ready.
 
 **Cross-cutting requirements:** Keep decoders in protocol-specific modules behind a dispatcher; expose decoder capability/status separately from payload-inspection consent; never let decoder output affect packet acceptance or flow accounting. Add IPv6, Ethernet-II protocol dispatch, and any required DLT/link-type support before claiming coverage for protocols that depend on them. Do not send probes to discover protocol support; use generated fixtures and authorized local traffic only.
+
+## sniffit-scancap (status: in progress, target 0.1.6)
+
+Decisions (2026-11-27): TCP SYN-only plus FIN/NULL/XMAS (and SYN+FIN/SYN+RST odd flags); metadata plus first 64 IPv4 bytes only with an exact config acknowledgment; daily rotated DB files (raw rows 7 days, aggregates 30 days) assembled offline by a Python script; DB in `<priority_log dir>/scancap/`, else `${XDG_STATE_HOME:-~/.local/state}/sniffit-ng/scancap/`; flag fingerprint changes per claimed IP and match sources sharing an identified fingerprint.
+
+Status (2026-12-05): slices 1-4 implemented. Clang ASan/UBSan and GCC Release suites pass 31 tests (live loopback skipped without `CAP_NET_RAW`); the user also ran live capture on `ppp0`, with daily records observed across Dec 3-5. This confirms live recording, not 30-day retention, long-run growth, or behaviour under floods.
+
+Parked: in-UI database status line (failures are reported only on exit, priority medium); configurable retention/raw days and size caps (constants for now, low); IPv6 scan classification (needs IPv6 parser, medium); cross-file fingerprint correlation in assembled reports (daily aggregates are included, but the report does not yet rebuild the source/fingerprint index from them, low).
+
+Receive-only frontend showing only scan-style traffic, with a 30-day SQLite history correlated by *claimed* (unauthenticated) source IPv4.
+
+| Slice | Deliverable | Pass/fail check |
+|---|---|---|
+| 1 | Packet classifier `src/scan_classify.c` (TCP SYN-only, FIN/NULL/XMAS/odd flags, ICMP echo/timestamp/addr-mask, ICMP time-exceeded/unreachable with quoted-header decode, UDP to closed-style high ports/traceroute 33434-33534); `SN_UI_SERVICE_SCAN` profile; `sniffit-scancap` CMake target | Offline pcap fixtures (valid, truncated, malformed, EOF) classify exactly; non-scan flows hidden |
+| 2 | `src/scan_db.c` SQLite recorder: `<priority_log_dir>/scancap/scancap.sqlite3`, dirs 0700/file 0600, WAL, bounded synchronous batches on the capture thread, prepared statements only, metadata only (no payload) | Synthetic tests: schema create/reopen, correlation across sessions/days, retention purge at 30 days, disk-full/locked DB does not stop capture |
+| 3 | Scan detail view: simplified one-line summary + full header decode (IP/TCP/ICMP/UDP fields, ICMP-quoted inner header), reusing bounded hex ring | PTY render test with fixture data at 80x24 and wide terminals |
+| 4 | `scripts/sniffit-scancap-assemble.py` offline assembly/report (per-source days, event counts, shared fingerprints); docs and install | Assembler runs against test DB; inputs read-only and no network lookups |
+
+Correlation keys per claimed source: IPv4, first/last seen, distinct days, sessions, per-day/per-dst-port/per-kind counts, observed TTL/IP-ID/TCP window/MSS/options fingerprint, ICMP id. Raw per-packet rows are capped (rate limit + daily cap) and aggregated after N days to bound size.

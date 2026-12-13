@@ -40,19 +40,43 @@ static void format_mac(const uint8_t mac[6], char *output, size_t capacity)
                    mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 }
 
-void sn_arp_view_header(char *output, size_t capacity)
+static int vendor_width(int columns)
 {
-    if (output != NULL && capacity > 0U) {
-        (void)snprintf(output, capacity, "  %-15s %-17s %9s %8s %7s %9s  %s", "HOST IP",
-                       "QUERIER MAC", "REQUESTS", "REPLIES", "PEAK/M", "SWEEPTGT", "ALERTS");
+    int width = columns - 92;
+
+    return width < 8 ? 8 : width > 24 ? 24 : width;
+}
+
+static void format_count(uint64_t value, char output[7])
+{
+    if (value > 999999U) {
+        (void)snprintf(output, 7U, ">999k");
+    } else {
+        (void)snprintf(output, 7U, "%" PRIu64, value);
     }
 }
 
-void sn_arp_view_host_row(const struct sn_arp_host *host, char *output, size_t capacity)
+void sn_arp_view_header(char *output, size_t capacity, int columns)
+{
+    if (output != NULL && capacity > 0U) {
+        (void)snprintf(output, capacity, "  %-15s %-17s %-*s %6s %6s %6s %6s  %s", "HOST IP",
+                       "QUERIER MAC", vendor_width(columns), "VENDOR", "REQS", "REPL",
+                       "PEAK/M", "SWPTGT", "ALERTS");
+    }
+}
+
+void sn_arp_view_host_row(const struct sn_arp_host *host, const struct sn_arp_vendor_db *vendors,
+                          char *output, size_t capacity, int columns)
 {
     char address[16];
     char mac[18] = "--";
     char alerts[64];
+    char requests[7];
+    char replies[7];
+    char peak[7];
+    char sweeps[7];
+    const char *vendor = NULL;
+    int width = vendor_width(columns);
     char marker = ' ';
 
     if (output == NULL || capacity == 0U) {
@@ -65,24 +89,29 @@ void sn_arp_view_host_row(const struct sn_arp_host *host, char *output, size_t c
     format_ip(host->ip, address, sizeof(address));
     if (host->mac_count > 0U) {
         format_mac(host->last_mac, mac, sizeof(mac));
+        vendor = sn_arp_vendor_lookup(vendors, host->last_mac);
     }
+    format_count(host->requests, requests);
+    format_count(host->replies, replies);
+    format_count(host->peak_requests_per_minute, peak);
+    format_count(host->peak_sweep_targets, sweeps);
     (void)sn_arp_alerts_text(host->alerts, alerts, sizeof(alerts));
     if (host->alerts != 0U) {
         marker = host->baseline ? '~' : '!';
     }
-    (void)snprintf(output, capacity,
-                   "%c %-15s %-17s %9" PRIu64 " %8" PRIu64 " %7" PRIu64 " %9" PRIu64 "  %s",
-                   marker, address, mac, host->requests, host->replies,
-                   host->peak_requests_per_minute, host->peak_sweep_targets, alerts);
+    (void)snprintf(output, capacity, "%c %-15s %-17s %-*.*s %6s %6s %6s %6s  %s",
+                   marker, address, mac, width, width, vendor != NULL ? vendor : "",
+                   requests, replies, peak, sweeps, alerts);
 }
 
 void sn_arp_view_observation(const struct sn_arp_observation *observation,
-                             char *output, size_t capacity)
+                             const struct sn_arp_vendor_db *vendors, char *output, size_t capacity)
 {
     char when[16];
     char sender[16];
     char target[16];
     char mac[18];
+    const char *vendor;
 
     if (output == NULL || capacity == 0U) {
         return;
@@ -106,7 +135,9 @@ void sn_arp_view_observation(const struct sn_arp_observation *observation,
         return;
     }
     format_mac(observation->packet.sender_mac, mac, sizeof(mac));
-    (void)snprintf(output, capacity, "%s %s is-at %s", when, sender, mac);
+    vendor = sn_arp_vendor_lookup(vendors, observation->packet.sender_mac);
+    (void)snprintf(output, capacity, "%s %s is-at %s%s%s", when, sender, mac,
+                   vendor != NULL ? "  " : "", vendor != NULL ? vendor : "");
 }
 
 size_t sn_arp_view_host_packets(const struct sn_arp_state *state, const uint8_t ip[4],
@@ -223,6 +254,9 @@ struct sn_arp_view_layout sn_arp_view_layout(int lines, int columns, bool show_s
     layout.visible_rows = lines > reserved ? lines - reserved : 1;
     layout.stats_row = lines - 11;
     layout.panel_x = columns * 2 / 5;
+    if (columns - layout.panel_x < 68) {
+        layout.panel_x = columns > 68 ? columns - 68 : 0;
+    }
     layout.panel_width = columns - layout.panel_x;
     return layout;
 }

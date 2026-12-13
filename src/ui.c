@@ -1,5 +1,6 @@
 #include "sniffit_ng/ui.h"
 #include "sniffit_ng/icmp_payload_view.h"
+#include "sniffit_ng/scan_classify.h"
 
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -86,6 +87,10 @@ static const char *protocol_name(uint8_t protocol)
         return "ICMP";
     case 2U:
         return "IGMP";
+    case 47U:
+        return "GRE";
+    case 89U:
+        return "OSPFv2";
     case 112U:
         return "VRRP";
     default:
@@ -97,7 +102,8 @@ static const char *flow_port_text(const struct sn_flow *flow,
                                   size_t endpoint_index,
                                   char buffer[6])
 {
-    if (flow->dns_session && flow->endpoints[endpoint_index].port == 0U) {
+    if ((flow->dns_session || flow->icmp_echo_session) &&
+        flow->endpoints[endpoint_index].port == 0U) {
         return "*";
     }
     (void)snprintf(buffer, 6U, "%u",
@@ -122,7 +128,16 @@ static void draw_filter_line(const struct sn_ui_flow_filter *filter)
     char protocol[48] = "All";
 
     if (filter->protocol_enabled) {
-        (void)snprintf(protocol, sizeof(protocol), "%s", protocol_name(filter->protocol));
+        const char *name = protocol_name(filter->protocol);
+        if (filter->protocol_port_first == 179U) {
+            name = "BGP";
+        } else if (filter->protocol_port_first == 67U) {
+            name = "DHCPv4";
+        }
+        (void)snprintf(protocol, sizeof(protocol), "%s", name);
+    } else if (filter->service_profile != SN_UI_SERVICE_GENERAL) {
+        (void)snprintf(protocol, sizeof(protocol), "%s profile",
+                       sn_ui_service_profile_name(filter->service_profile));
     } else if (filter->hidden_protocol_count > 0U && !filter->show_all_protocols) {
         size_t used = (size_t)snprintf(protocol, sizeof(protocol), "All (hiding");
         for (size_t index = 0U; index < filter->hidden_protocol_count &&
@@ -214,7 +229,7 @@ static void draw_screen(struct sn_monitor *monitor,
     size_t title_length;
     size_t visible_rows;
 
-    if (monitor->full_decode_enabled) {
+    if (monitor->full_decode_enabled || monitor->mdns_full_decode_enabled) {
         (void)snprintf(title, sizeof(title),
                        "Sniffit NG | FULL DECODE");
     }
@@ -297,8 +312,12 @@ static void draw_screen(struct sn_monitor *monitor,
 
         (void)inet_ntop(AF_INET, flow->endpoints[0].ipv4,
                         endpoint_a, sizeof(endpoint_a));
-        (void)inet_ntop(AF_INET, flow->endpoints[1].ipv4,
-                        endpoint_b, sizeof(endpoint_b));
+        if (flow->icmp_echo_session) {
+            (void)snprintf(endpoint_b, sizeof(endpoint_b), "*");
+        } else {
+            (void)inet_ntop(AF_INET, flow->endpoints[1].ipv4,
+                            endpoint_b, sizeof(endpoint_b));
+        }
         attrset(session_attributes);
         mvprintw((int)row + 3, 0, "%-5s ", protocol_name(flow->protocol));
         attrset(row_attributes | (priority_flow ? priority_attributes :
@@ -421,33 +440,48 @@ static void set_port_filter(const char *prompt, bool *enabled, uint16_t *port,
     *enabled = value != 0UL;
 }
 
-static bool parse_protocol_filter(const char *input, uint8_t *protocol)
-{
-    return sn_config_protocol_from_name(input, protocol);
-}
-
-static void set_protocol_filter(const char *prompt, bool *enabled,
-                                bool *show_all, uint8_t *protocol,
+static void set_protocol_filter(const char *prompt, struct sn_ui_flow_filter *filter,
                                 int input_timeout_ms)
 {
     char input[32] = {0};
+    uint8_t protocol = 0U;
+    uint16_t first = 0U;
+    uint16_t last = 0U;
 
     if (!read_line(prompt, input, sizeof(input), input_timeout_ms)) {
         return;
     }
     if (input[0] == '\0' || strcasecmp(input, "all") == 0) {
-        *enabled = false;
-        *show_all = true;
-    } else if (parse_protocol_filter(input, protocol)) {
-        *enabled = true;
-        *show_all = false;
+        filter->protocol_enabled = false;
+        filter->show_all_protocols = true;
+        return;
     }
+    if (strcasecmp(input, "bgp") == 0) {
+        protocol = 6U;
+        first = last = 179U;
+    } else if (strcasecmp(input, "dhcp4") == 0) {
+        protocol = 17U;
+        first = 67U;
+        last = 68U;
+    } else if (strcasecmp(input, "gre") == 0) {
+        protocol = 47U;
+    } else if (strcasecmp(input, "ospf2") == 0) {
+        protocol = 89U;
+    } else if (!sn_config_protocol_from_name(input, &protocol)) {
+        return;
+    }
+    filter->protocol = protocol;
+    filter->protocol_port_first = first;
+    filter->protocol_port_last = last;
+    filter->protocol_enabled = true;
+    filter->show_all_protocols = false;
 }
 
 static bool same_flow_identity(const struct sn_flow *left, const struct sn_flow *right)
 {
     return left->protocol == right->protocol &&
            left->dns_session == right->dns_session &&
+           left->icmp_echo_session == right->icmp_echo_session &&
            memcmp(left->endpoints[0].ipv4, right->endpoints[0].ipv4, 4U) == 0 &&
            left->endpoints[0].port == right->endpoints[0].port &&
            memcmp(left->endpoints[1].ipv4, right->endpoints[1].ipv4, 4U) == 0 &&
@@ -500,7 +534,8 @@ static void append_icmp_sample(WINDOW *history,
 
 static void append_hex_rows(WINDOW *history,
                             const uint8_t *bytes,
-                            size_t length)
+                            size_t length,
+                            bool with_ascii)
 {
     for (size_t offset = 0U; offset < length; offset += 16U) {
         size_t row_length = length - offset;
@@ -512,6 +547,18 @@ static void append_hex_rows(WINDOW *history,
         for (size_t index = 0U; index < row_length; ++index) {
             (void)wprintw(history, "%02x%s", bytes[offset + index],
                           index + 1U == row_length ? "" : " ");
+        }
+        if (with_ascii) {
+            for (size_t index = row_length; index < 16U; ++index) {
+                (void)waddstr(history, "   ");
+            }
+            (void)waddstr(history, "  |");
+            for (size_t index = 0U; index < row_length; ++index) {
+                uint8_t byte = bytes[offset + index];
+                (void)waddch(history, byte >= 0x20U && byte <= 0x7eU ?
+                                        (chtype)byte : (chtype)'.');
+            }
+            (void)waddstr(history, "|");
         }
         (void)waddch(history, '\n');
     }
@@ -642,7 +689,7 @@ static bool full_decode_record_matches_flow(
     const struct sn_flow *flow)
 {
     return record != NULL && record->active && flow != NULL &&
-           flow->protocol == 6U && record->endpoints[0].port == flow->endpoints[0].port &&
+           record->protocol == flow->protocol && record->endpoints[0].port == flow->endpoints[0].port &&
            record->endpoints[1].port == flow->endpoints[1].port &&
            memcmp(record->endpoints[0].ipv4, flow->endpoints[0].ipv4, 4U) == 0 &&
            memcmp(record->endpoints[1].ipv4, flow->endpoints[1].ipv4, 4U) == 0;
@@ -657,12 +704,6 @@ static bool ssh_header_record_matches_flow(
            record->endpoints[1].port == flow->endpoints[1].port &&
            memcmp(record->endpoints[0].ipv4, flow->endpoints[0].ipv4, 4U) == 0 &&
            memcmp(record->endpoints[1].ipv4, flow->endpoints[1].ipv4, 4U) == 0;
-}
-
-static bool flow_is_telnet(const struct sn_flow *flow)
-{
-    return flow != NULL && flow->protocol == 6U &&
-           (flow->endpoints[0].port == 23U || flow->endpoints[1].port == 23U);
 }
 
 static bool flow_is_ssh(const struct sn_flow *flow)
@@ -757,6 +798,15 @@ static void append_full_decode_record(WINDOW *history,
         }
         (void)waddstr(history, "]\n");
     }
+    if (parse_result == SN_PACKET_OK) {
+        struct sn_scan_observation scan;
+        char scan_detail[320];
+
+        if (sn_scan_classify(&view, &scan)) {
+            (void)sn_scan_format_detail(&scan, scan_detail, sizeof(scan_detail));
+            (void)wprintw(history, "%s\n", scan_detail);
+        }
+    }
     (void)waddstr(history,
                   "IP source is unauthenticated; link source is local-link metadata.\n");
     if (record->stored_length < record->captured_length) {
@@ -768,20 +818,13 @@ static void append_full_decode_record(WINDOW *history,
                       "Capture truncated: %zu of %zu wire bytes were recorded.\n",
                       record->captured_length, record->wire_length);
     }
-    (void)waddstr(history, "Hex bytes include headers and payload; no ASCII rendering.\n");
-    for (size_t offset = 0U; offset < record->stored_length; offset += 16U) {
-        size_t row_length = record->stored_length - offset;
-
-        if (row_length > 16U) {
-            row_length = 16U;
-        }
-        (void)wprintw(history, "%04zx  ", offset);
-        for (size_t index = 0U; index < row_length; ++index) {
-            (void)wprintw(history, "%02x%s", record->bytes[offset + index],
-                          index + 1U == row_length ? "" : " ");
-        }
-        (void)waddch(history, '\n');
-    }
+    bool telnet_ascii = record->protocol == 6U &&
+                        (record->endpoints[0].port == 23U ||
+                         record->endpoints[1].port == 23U);
+    (void)waddstr(history, telnet_ascii ?
+        "Hex bytes include headers and payload; printable ASCII is shown at right.\n" :
+        "Hex bytes include headers and payload; no ASCII rendering.\n");
+    append_hex_rows(history, record->bytes, record->stored_length, telnet_ascii);
     (void)waddch(history, '\n');
 }
 
@@ -899,7 +942,7 @@ static void append_ssh_header_record(WINDOW *history,
     (void)waddstr(history,
                   "Hex bytes include link, IPv4, and TCP headers only; "
                   "SSH payload is not stored or displayed.\n");
-    append_hex_rows(history, record->bytes, record->stored_length);
+    append_hex_rows(history, record->bytes, record->stored_length, false);
     (void)waddch(history, '\n');
 }
 
@@ -910,7 +953,7 @@ static bool append_latest_full_decode(struct sn_monitor *monitor,
 {
     const struct sn_full_decode_record *latest = NULL;
 
-    if (!monitor->full_decode_enabled || !flow_is_telnet(flow)) {
+    if (!sn_monitor_flow_has_hex_view(monitor, flow)) {
         return false;
     }
     for (size_t index = 0U; index < sn_monitor_full_decode_count(monitor); ++index) {
@@ -922,9 +965,11 @@ static bool append_latest_full_decode(struct sn_monitor *monitor,
     }
     if (latest == NULL) {
         if (*seen_sequence == 0U) {
-            (void)waddstr(history,
-                          "Full Decode: no recent valid TCP/23 packet is retained.\n"
-                          "Malformed or truncated packets are not attached to flows.\n");
+            (void)wprintw(history,
+                          "Full Decode: no recent valid %s packet is retained.\n"
+                          "Malformed or truncated packets are not attached to flows.\n",
+                          flow->scan_kinds != 0U ? "scan" :
+                          flow->protocol == 17U ? "UDP/5353" : "TCP/23");
         }
         return false;
     }
@@ -1070,7 +1115,7 @@ static void append_matching_events(struct sn_monitor *monitor,
                 changed = true;
             }
         }
-        if ((monitor->full_decode_enabled && flow_is_telnet(identity)) ||
+        if (sn_monitor_flow_has_hex_view(monitor, identity) ||
             (monitor->ssh_header_view_enabled && flow_is_ssh(identity))) {
             const struct sn_full_decode_record *latest_full = NULL;
             const struct sn_ssh_header_record *latest_ssh = NULL;
@@ -1084,7 +1129,7 @@ static void append_matching_events(struct sn_monitor *monitor,
                     break;
                 }
             }
-            if (flow_is_telnet(identity)) {
+            if (sn_monitor_flow_has_hex_view(monitor, identity)) {
                 for (size_t index = 0U;
                      index < sn_monitor_full_decode_count(monitor); ++index) {
                     const struct sn_full_decode_record *record =
@@ -1148,12 +1193,16 @@ static void draw_detail_contents(struct ui_detail_context *context,
 {
     char endpoint_a_port[6];
     char endpoint_b_port[6];
+    char service_a_name[40];
+    char service_b_name[40];
     const char *service_a = flow->dns_session && flow->endpoints[0].port == 0U ?
-        "DNS client" : sn_ui_port_service_name(flow->protocol,
-                                               flow->endpoints[0].port);
+        "DNS client" : sn_ui_resolve_service_name(flow->protocol, flow->endpoints[0].port,
+                                                  service_a_name, sizeof(service_a_name)) ?
+            service_a_name : "unknown";
     const char *service_b = flow->dns_session && flow->endpoints[1].port == 0U ?
-        "DNS client" : sn_ui_port_service_name(flow->protocol,
-                                               flow->endpoints[1].port);
+        "DNS client" : sn_ui_resolve_service_name(flow->protocol, flow->endpoints[1].port,
+                                                  service_b_name, sizeof(service_b_name)) ?
+            service_b_name : "unknown";
 
     if (load_history) {
         (void)werase(history);
@@ -1165,25 +1214,40 @@ static void draw_detail_contents(struct ui_detail_context *context,
     }
     (void)werase(panel);
     (void)box(panel, 0, 0);
-    (void)mvwprintw(panel, 1, 2, "%s%s flow%s", protocol_name(flow->protocol),
-                    flow->dns_session ? " DNS" : "",
-                    flow->tcp_syn_only_no_payload ?
-                        " | SYN ONLY / NO PAYLOAD" :
-                    context->monitor->full_decode_enabled && flow_is_telnet(flow) ?
-                        " | FULL HEX" :
-                    context->monitor->ssh_header_view_enabled && flow_is_ssh(flow) ?
-                        " | SSH HEADER VIEW" : "");
+    if (flow->icmp_echo_session) {
+        (void)mvwprintw(panel, 1, 2, "ICMP ECHO session | local host <-> ping targets");
+    } else if (context->monitor->flows.scan_decode && flow->scan_kinds != 0U) {
+        char kinds[96];
+
+        (void)sn_scan_format_kinds(flow->scan_kinds, kinds, sizeof(kinds));
+        (void)mvwprintw(panel, 1, 2, "%s flow | SCAN %s%s", protocol_name(flow->protocol),
+                        kinds,
+                        sn_monitor_flow_has_hex_view(context->monitor, flow) ?
+                            " | FULL HEX" : "");
+    } else {
+        (void)mvwprintw(panel, 1, 2, "%s%s flow%s", protocol_name(flow->protocol),
+                        flow->dns_session ? " DNS" : "",
+                        flow->tcp_syn_only_no_payload ?
+                            " | SYN ONLY / NO PAYLOAD" :
+                        sn_monitor_flow_has_hex_view(context->monitor, flow) ?
+                            " | FULL HEX" :
+                        context->monitor->ssh_header_view_enabled && flow_is_ssh(flow) ?
+                            " | SSH HEADER VIEW" : "");
+    }
     (void)mvwprintw(panel, 2, 2, "A %u.%u.%u.%u:%s",
                     flow->endpoints[0].ipv4[0], flow->endpoints[0].ipv4[1],
                     flow->endpoints[0].ipv4[2], flow->endpoints[0].ipv4[3],
                     flow_port_text(flow, 0U, endpoint_a_port));
-    (void)mvwprintw(panel, 3, 2, "B %u.%u.%u.%u:%s",
-                    flow->endpoints[1].ipv4[0], flow->endpoints[1].ipv4[1],
-                    flow->endpoints[1].ipv4[2], flow->endpoints[1].ipv4[3],
-                    flow_port_text(flow, 1U, endpoint_b_port));
+    if (flow->icmp_echo_session) {
+        (void)mvwprintw(panel, 3, 2, "B *:*");
+    } else {
+        (void)mvwprintw(panel, 3, 2, "B %u.%u.%u.%u:%s",
+                        flow->endpoints[1].ipv4[0], flow->endpoints[1].ipv4[1],
+                        flow->endpoints[1].ipv4[2], flow->endpoints[1].ipv4[3],
+                        flow_port_text(flow, 1U, endpoint_b_port));
+    }
     (void)mvwprintw(panel, 4, 2, "Services A/B: %s / %s",
-                    service_a != NULL ? service_a : "unknown",
-                    service_b != NULL ? service_b : "unknown");
+                    service_a, service_b);
     (void)mvwprintw(panel, 5, 2, "Packets A>B/B>A: %llu/%llu",
                     (unsigned long long)flow->packets[0],
                     (unsigned long long)flow->packets[1]);
@@ -1413,9 +1477,16 @@ static void show_details(struct ui_detail_context *context,
 
 static void reset_monitor(struct sn_monitor *monitor)
 {
+    bool local_ipv4_known = monitor->flows.local_ipv4_known;
+    uint8_t local_ipv4[4];
+
+    memcpy(local_ipv4, monitor->flows.local_ipv4, sizeof(local_ipv4));
     sn_monitor_clear_full_decode(monitor);
     sn_monitor_clear_ssh_header_view(monitor);
     sn_flow_table_init(&monitor->flows, monitor->flows.idle_timeout_ns);
+    if (local_ipv4_known) {
+        sn_flow_table_set_local_ipv4(&monitor->flows, local_ipv4);
+    }
     monitor->stats = (struct sn_monitor_stats){0};
     monitor->event_head = 0U;
     monitor->event_count = 0U;
@@ -1429,6 +1500,7 @@ int sn_ui_run(struct sn_monitor *monitor,
               size_t priority_count,
               const uint8_t *hidden_protocols,
               size_t hidden_count,
+              enum sn_ui_service_profile service_profile,
               sn_ui_poll_callback poll_capture,
               void *poll_context)
 {
@@ -1443,6 +1515,7 @@ int sn_ui_run(struct sn_monitor *monitor,
     bool colors_enabled;
     int key;
 
+    filter.service_profile = service_profile;
     if (monitor == NULL || initscr() == NULL) {
         return 1;
     }
@@ -1567,9 +1640,8 @@ int sn_ui_run(struct sn_monitor *monitor,
             break;
         case '5':
         case KEY_F(5):
-            set_protocol_filter("Protocol (tcp, udp, icmp, igmp, vrrp or all): ",
-                                &filter.protocol_enabled, &filter.show_all_protocols,
-                                &filter.protocol,
+            set_protocol_filter("Protocol (tcp udp icmp igmp vrrp bgp dhcp4 gre ospf2 all): ",
+                                &filter,
                                 capture_polling ? 50 : -1);
             selected = 0U;
             scroll_start = 0U;

@@ -1,4 +1,5 @@
 #include "sniffit_ng/flow.h"
+#include "sniffit_ng/scan_classify.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -7,6 +8,7 @@
 struct flow_key {
     uint8_t protocol;
     bool dns_session;
+    bool icmp_echo_session;
     struct sn_flow_endpoint endpoints[2];
     unsigned int direction;
 };
@@ -37,11 +39,13 @@ static bool flow_matches(const struct sn_flow *flow, const struct flow_key *key)
 {
     return flow->active && flow->protocol == key->protocol &&
            flow->dns_session == key->dns_session &&
+           flow->icmp_echo_session == key->icmp_echo_session &&
            compare_endpoints(&flow->endpoints[0], &key->endpoints[0]) == 0 &&
            compare_endpoints(&flow->endpoints[1], &key->endpoints[1]) == 0;
 }
 
 static enum sn_flow_update_result make_flow_key(
+    const struct sn_flow_table *table,
     const struct sn_packet_view *packet,
     struct flow_key *key)
 {
@@ -74,6 +78,20 @@ static enum sn_flow_update_result make_flow_key(
            sizeof(key->endpoints[1].ipv4));
     key->dns_session = packet->protocol == 17U &&
                        (source_port == 53U || destination_port == 53U);
+    key->icmp_echo_session = table != NULL && table->local_ipv4_known &&
+                             packet->protocol == 1U &&
+                             ((packet->icmp_type == 8U &&
+                               memcmp(packet->source_ipv4, table->local_ipv4, 4U) == 0) ||
+                              (packet->icmp_type == 0U &&
+                               memcmp(packet->destination_ipv4, table->local_ipv4, 4U) == 0));
+    if (key->icmp_echo_session) {
+        memcpy(key->endpoints[0].ipv4, table->local_ipv4, 4U);
+        memset(key->endpoints[1].ipv4, 0, 4U);
+        key->endpoints[0].port = 0U;
+        key->endpoints[1].port = 0U;
+        key->direction = packet->icmp_type == 0U ? 1U : 0U;
+        return SN_FLOW_CREATED;
+    }
     if (key->dns_session) {
         key->endpoints[0].port = source_port == 53U ? 53U : 0U;
         key->endpoints[1].port = destination_port == 53U ? 53U : 0U;
@@ -104,8 +122,8 @@ static void increment_saturated(uint64_t *value, uint64_t amount)
 
 static size_t decode_history_capacity(const struct sn_flow *flow)
 {
-    return flow->dns_session ? SN_FLOW_DECODE_HISTORY_CAPACITY :
-                               SN_FLOW_DEFAULT_DECODE_HISTORY_CAPACITY;
+    return (flow->dns_session || flow->icmp_echo_session) ?
+               SN_FLOW_DECODE_HISTORY_CAPACITY : SN_FLOW_DEFAULT_DECODE_HISTORY_CAPACITY;
 }
 
 static bool packet_is_header_only_tcp_syn(const struct sn_packet_view *packet)
@@ -130,6 +148,16 @@ void sn_flow_table_init(struct sn_flow_table *table, uint64_t idle_timeout_ns)
     memset(table, 0, sizeof(*table));
     table->idle_timeout_ns = idle_timeout_ns == 0U ?
         SN_FLOW_DEFAULT_IDLE_TIMEOUT_NS : idle_timeout_ns;
+}
+
+void sn_flow_table_set_local_ipv4(struct sn_flow_table *table,
+                                   const uint8_t ipv4[4])
+{
+    if (table == NULL || ipv4 == NULL) {
+        return;
+    }
+    table->local_ipv4_known = true;
+    memcpy(table->local_ipv4, ipv4, 4U);
 }
 
 void sn_flow_table_set_payload_inspection(struct sn_flow_table *table, bool enabled)
@@ -165,12 +193,28 @@ void sn_flow_table_set_decode_options(struct sn_flow_table *table,
     }
 }
 
+void sn_flow_table_set_scan_decode(struct sn_flow_table *table, bool enabled)
+{
+    if (table != NULL) {
+        table->scan_decode = enabled;
+    }
+}
+
+void sn_flow_table_set_nemesiis_detection(struct sn_flow_table *table, bool enabled)
+{
+    if (table != NULL) {
+        table->nemesiis_detection = enabled;
+    }
+}
+
 enum sn_flow_update_result sn_flow_table_update(
     struct sn_flow_table *table,
     const struct sn_packet_view *packet,
     uint64_t timestamp_ns,
     const struct sn_flow **flow_out)
 {
+    struct sn_scan_observation scan;
+    bool scan_classified;
     struct flow_key key;
     struct sn_flow *slot = NULL;
     enum sn_flow_update_result key_result;
@@ -185,7 +229,7 @@ enum sn_flow_update_result sn_flow_table_update(
         return SN_FLOW_INVALID;
     }
 
-    key_result = make_flow_key(packet, &key);
+    key_result = make_flow_key(table, packet, &key);
     if (key_result != SN_FLOW_CREATED) {
         return key_result;
     }
@@ -194,7 +238,7 @@ enum sn_flow_update_result sn_flow_table_update(
         struct sn_flow *entry = &table->entries[index];
         uint64_t idle_timeout_ns = table->idle_timeout_ns;
 
-        if (entry->dns_session &&
+        if ((entry->dns_session || entry->icmp_echo_session) &&
             idle_timeout_ns < SN_FLOW_DNS_IDLE_TIMEOUT_NS) {
             idle_timeout_ns = SN_FLOW_DNS_IDLE_TIMEOUT_NS;
         }
@@ -228,6 +272,7 @@ enum sn_flow_update_result sn_flow_table_update(
         *slot = (struct sn_flow){0};
         slot->active = true;
         slot->dns_session = key.dns_session;
+        slot->icmp_echo_session = key.icmp_echo_session;
         slot->tcp_syn_only_no_payload = packet_is_header_only_tcp_syn(packet);
         slot->protocol = key.protocol;
         slot->endpoints[0] = key.endpoints[0];
@@ -237,6 +282,13 @@ enum sn_flow_update_result sn_flow_table_update(
         slot->tcp_syn_only_no_payload = false;
     }
 
+    scan_classified = sn_scan_classify(packet, &scan);
+    if (scan_classified) {
+        slot->scan_kinds |= sn_scan_kind_bit(scan.kind);
+    }
+    if (packet->protocol == 6U && packet->payload_length > 0U) {
+        slot->tcp_payload_seen = true;
+    }
     increment_saturated(&slot->packets[key.direction], 1U);
     increment_saturated(&slot->bytes[key.direction], packet->ipv4_total_length);
     slot->last_seen_ns = timestamp_ns;
@@ -248,18 +300,48 @@ enum sn_flow_update_result sn_flow_table_update(
                            sizeof(slot->security_advisory), "%s", advisory);
         }
     }
+    if (table->nemesiis_detection) {
+        struct sn_nemesiis_result detection = sn_nemesiis_detect(packet);
+
+        if (detection.confidence != SN_NEMESIIS_NONE) {
+            slot->nemesiis_confidence = detection.confidence;
+            slot->nemesiis_evidence = detection.evidence;
+            (void)snprintf(slot->security_advisory,
+                           sizeof(slot->security_advisory),
+                           "CVE-2026-142748 %s: suspicious IIS/ASP.NET request; not proof of execution",
+                           sn_nemesiis_confidence_name(detection.confidence));
+        }
+    }
     {
         char decoded[SN_PACKET_DECODE_TEXT_CAPACITY];
+        bool have_text;
 
-        if (sn_protocol_decode_with_modes(packet, decoded, sizeof(decoded),
-                          table->show_raw_flows,
-                          table->tainted_extensions,
-                          table->decoder_modes)) {
+        if (table->scan_decode && scan_classified) {
+            /* Truncated detail is still bounded and NUL-terminated. */
+            (void)sn_scan_format_detail(&scan, decoded, sizeof(decoded));
+            have_text = true;
+        } else {
+            have_text = sn_protocol_decode_with_modes(packet, decoded, sizeof(decoded),
+                                                      table->show_raw_flows,
+                                                      table->tainted_extensions,
+                                                      table->decoder_modes);
+        }
+        if (have_text) {
             struct sn_packet_decode_record *record =
                 &slot->decode_history[slot->decode_history_next];
             size_t history_capacity = decode_history_capacity(slot);
 
-            (void)snprintf(record->text, sizeof(record->text), "%s", decoded);
+            if (slot->icmp_echo_session) {
+                (void)snprintf(record->text, sizeof(record->text),
+                               "%u.%u.%u.%u -> %u.%u.%u.%u; %.200s",
+                               packet->source_ipv4[0], packet->source_ipv4[1],
+                               packet->source_ipv4[2], packet->source_ipv4[3],
+                               packet->destination_ipv4[0], packet->destination_ipv4[1],
+                               packet->destination_ipv4[2], packet->destination_ipv4[3],
+                               decoded);
+            } else {
+                (void)snprintf(record->text, sizeof(record->text), "%s", decoded);
+            }
             slot->decode_history_next =
                 (slot->decode_history_next + 1U) % history_capacity;
             if (slot->decode_history_count < history_capacity) {

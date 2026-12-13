@@ -5,6 +5,9 @@
 #include <stdio.h>
 #include <string.h>
 
+static struct sn_monitor test_monitors[16];
+static size_t test_monitor_index = 0U;
+
 #define ETHERNET_LENGTH 14U
 #define IPV4_LENGTH 20U
 #define TCP_LENGTH 20U
@@ -114,34 +117,34 @@ static struct sn_capture_packet capture_packet(uint8_t *frame, size_t length, lo
 
 static void test_capture_to_flow_events(void)
 {
-    struct sn_monitor monitor;
+    struct sn_monitor *monitor = &test_monitors[test_monitor_index++];
     struct sn_monitor_event event;
     uint8_t frame[FRAME_LENGTH];
     struct sn_capture_packet packet;
 
-    sn_monitor_init(&monitor, 10000000000ULL);
+    sn_monitor_init(monitor, 10000000000ULL);
     make_tcp_frame(frame, 1U, 12345U, 2U, 443U);
     packet = capture_packet(frame, sizeof(frame), 100L);
-    assert(sn_monitor_process(&monitor, &packet) == SN_MONITOR_PROCESSED);
-    assert(monitor.stats.captured_packets == 1U);
-    assert(monitor.stats.ipv4_packets == 1U);
-    assert(monitor.stats.tcp_packets == 1U);
-    assert(sn_monitor_next_event(&monitor, &event));
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(monitor->stats.captured_packets == 1U);
+    assert(monitor->stats.ipv4_packets == 1U);
+    assert(monitor->stats.tcp_packets == 1U);
+    assert(sn_monitor_next_event(monitor, &event));
     assert(event.kind == SN_MONITOR_FLOW_CREATED);
     assert(event.flow.packets[0] == 1U);
 
     make_tcp_frame(frame, 2U, 443U, 1U, 12345U);
     packet = capture_packet(frame, sizeof(frame), 101L);
-    assert(sn_monitor_process(&monitor, &packet) == SN_MONITOR_PROCESSED);
-    assert(sn_monitor_next_event(&monitor, &event));
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(sn_monitor_next_event(monitor, &event));
     assert(event.kind == SN_MONITOR_FLOW_UPDATED);
     assert(event.flow.packets[0] == 1U && event.flow.packets[1] == 1U);
-    assert(!sn_monitor_next_event(&monitor, &event));
+    assert(!sn_monitor_next_event(monitor, &event));
 }
 
 static void test_ssh_raw_history_stores_headers_but_not_payload(void)
 {
-    struct sn_monitor monitor;
+    struct sn_monitor *monitor = &test_monitors[test_monitor_index++];
     struct sn_ssh_header_record const *record;
     enum sn_decoder_mode modes[SN_DECODER_MODULE_COUNT] = {0};
     uint8_t frame[FRAME_LENGTH + 4U];
@@ -158,93 +161,93 @@ static void test_ssh_raw_history_stores_headers_but_not_payload(void)
     packet = capture_packet(frame, sizeof(frame), 100L);
 
     modes[SN_DECODER_SSH] = SN_DECODER_RAW;
-    sn_monitor_init(&monitor, UINT64_MAX);
-    sn_monitor_set_decode_options(&monitor, false, false, modes);
-    assert(monitor.ssh_header_view_enabled);
-    assert(sn_monitor_process(&monitor, &packet) == SN_MONITOR_PROCESSED);
-    assert(sn_monitor_ssh_header_count(&monitor) == 1U);
+    sn_monitor_init(monitor, UINT64_MAX);
+    sn_monitor_set_decode_options(monitor, false, false, modes);
+    assert(monitor->ssh_header_view_enabled);
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(sn_monitor_ssh_header_count(monitor) == 1U);
 
-    record = sn_monitor_ssh_header_at(&monitor, 0U);
+    record = sn_monitor_ssh_header_at(monitor, 0U);
     assert(record != NULL);
     assert(record->captured_length == sizeof(frame));
     assert(record->stored_length == FRAME_LENGTH);
     assert(record->stored_length == ETHERNET_LENGTH + IPV4_LENGTH + TCP_LENGTH);
     assert(memcmp(record->bytes, frame, record->stored_length) == 0);
-    sn_monitor_destroy(&monitor);
+    sn_monitor_destroy(monitor);
 }
 
 static void test_reject_bad_frames_without_flow_events(void)
 {
-    struct sn_monitor monitor;
+    struct sn_monitor *monitor = &test_monitors[test_monitor_index++];
     struct sn_monitor_event event;
     uint8_t frame[FRAME_LENGTH];
     struct sn_capture_packet packet;
 
-    sn_monitor_init(&monitor, 10000000000ULL);
+    sn_monitor_init(monitor, 10000000000ULL);
     make_tcp_frame(frame, 1U, 12345U, 2U, 443U);
     packet = capture_packet(frame, ETHERNET_LENGTH - 1U, 100L);
-    assert(sn_monitor_process(&monitor, &packet) == SN_MONITOR_TRUNCATED);
-    assert(monitor.stats.truncated_packets == 1U);
-    assert(sn_flow_table_count(&monitor.flows) == 0U);
-    assert(!sn_monitor_next_event(&monitor, &event));
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_TRUNCATED);
+    assert(monitor->stats.truncated_packets == 1U);
+    assert(sn_flow_table_count(&monitor->flows) == 0U);
+    assert(!sn_monitor_next_event(monitor, &event));
 
     packet = capture_packet(frame, sizeof(frame), -1L);
-    assert(sn_monitor_process(&monitor, &packet) == SN_MONITOR_INVALID);
-    assert(monitor.stats.invalid_packets == 1U);
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_INVALID);
+    assert(monitor->stats.invalid_packets == 1U);
 }
 
 static void test_igmp_and_vrrp_capture_to_decoded_flows(void)
 {
-    struct sn_monitor monitor;
+    struct sn_monitor *monitor = &test_monitors[test_monitor_index++];
     struct sn_monitor_event event;
     uint8_t frame[FRAME_LENGTH];
     struct sn_capture_packet packet;
 
-    sn_monitor_init(&monitor, UINT64_MAX);
+    sn_monitor_init(monitor, UINT64_MAX);
     size_t frame_length = make_group_protocol_frame(frame, 2U);
     packet = capture_packet(frame, frame_length, 100L);
-    assert(sn_monitor_process(&monitor, &packet) == SN_MONITOR_PROCESSED);
-    assert(monitor.stats.igmp_packets == 1U);
-    assert(sn_monitor_next_event(&monitor, &event));
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(monitor->stats.igmp_packets == 1U);
+    assert(sn_monitor_next_event(monitor, &event));
     assert(event.flow.protocol == 2U);
     assert(strstr(event.flow.decode_history[0].text, "IGMP v2 report") != NULL);
 
     frame_length = make_group_protocol_frame(frame, 112U);
     packet = capture_packet(frame, frame_length, 101L);
-    assert(sn_monitor_process(&monitor, &packet) == SN_MONITOR_PROCESSED);
-    assert(monitor.stats.vrrp_packets == 1U);
-    assert(sn_monitor_next_event(&monitor, &event));
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(monitor->stats.vrrp_packets == 1U);
+    assert(sn_monitor_next_event(monitor, &event));
     assert(event.flow.protocol == 112U);
     assert(strstr(event.flow.decode_history[0].text, "VRRPv2 advert") != NULL);
 }
 
 static void test_unknown_protocol_raw_flow_is_opt_in_and_metadata_only(void)
 {
-    struct sn_monitor monitor;
+    struct sn_monitor *monitor = &test_monitors[test_monitor_index++];
     struct sn_monitor_event event;
     uint8_t frame[FRAME_LENGTH];
     struct sn_capture_packet packet;
     size_t frame_length = make_unknown_protocol_frame(frame, 253U);
 
-    sn_monitor_init(&monitor, UINT64_MAX);
+    sn_monitor_init(monitor, UINT64_MAX);
     packet = capture_packet(frame, frame_length, 100L);
-    assert(sn_monitor_process(&monitor, &packet) == SN_MONITOR_UNSUPPORTED);
-    assert(sn_flow_table_count(&monitor.flows) == 0U);
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_UNSUPPORTED);
+    assert(sn_flow_table_count(&monitor->flows) == 0U);
 
-    sn_monitor_set_decode_options(&monitor, true, false, NULL);
+    sn_monitor_set_decode_options(monitor, true, false, NULL);
     packet = capture_packet(frame, frame_length, 101L);
-    assert(sn_monitor_process(&monitor, &packet) == SN_MONITOR_PROCESSED);
-    assert(sn_monitor_next_event(&monitor, &event));
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(sn_monitor_next_event(monitor, &event));
     assert(event.flow.protocol == 253U);
     assert(event.flow.decode_history_count == 1U);
     assert(strstr(event.flow.decode_history[0].text, "IPv4 protocol=253") != NULL);
     assert(strstr(event.flow.decode_history[0].text, "deadbeef") == NULL);
 
-    sn_monitor_init(&monitor, UINT64_MAX);
-    sn_monitor_set_decode_options(&monitor, false, true, NULL);
+    sn_monitor_init(monitor, UINT64_MAX);
+    sn_monitor_set_decode_options(monitor, false, true, NULL);
     packet = capture_packet(frame, frame_length, 102L);
-    assert(sn_monitor_process(&monitor, &packet) == SN_MONITOR_PROCESSED);
-    assert(sn_monitor_next_event(&monitor, &event));
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(sn_monitor_next_event(monitor, &event));
     assert(event.flow.decode_history_count == 1U);
     assert(strstr(event.flow.decode_history[0].text, "IPv4 protocol=253") != NULL);
 }
@@ -255,7 +258,7 @@ static void test_sll_ntp_reply_reaches_flow_decoder(void)
     uint8_t *ip = frame + 16U;
     uint8_t *udp = ip + IPV4_LENGTH;
     uint8_t *ntp = udp + 8U;
-    struct sn_monitor monitor;
+    struct sn_monitor *monitor = &test_monitors[test_monitor_index++];
     struct sn_monitor_event event;
     struct sn_capture_packet packet;
 
@@ -286,10 +289,10 @@ static void test_sll_ntp_reply_reaches_flow_decoder(void)
 
     packet = capture_packet(frame, sizeof(frame), 100L);
     packet.link_type = SN_PACKET_LINK_LINUX_SLL;
-    sn_monitor_init(&monitor, UINT64_MAX);
-    assert(sn_monitor_process(&monitor, &packet) == SN_MONITOR_PROCESSED);
-    assert(monitor.stats.udp_packets == 1U);
-    assert(sn_monitor_next_event(&monitor, &event));
+    sn_monitor_init(monitor, UINT64_MAX);
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(monitor->stats.udp_packets == 1U);
+    assert(sn_monitor_next_event(monitor, &event));
     assert(event.flow.protocol == 17U);
     assert(event.flow.decode_history_count == 1U);
     assert(strstr(event.flow.decode_history[0].text,
@@ -302,24 +305,24 @@ static void test_sll_ntp_reply_reaches_flow_decoder(void)
 
 static void test_bounded_event_queue_drops_newest(void)
 {
-    struct sn_monitor monitor;
+    struct sn_monitor *monitor = &test_monitors[test_monitor_index++];
     uint8_t frame[FRAME_LENGTH];
     struct sn_capture_packet packet;
 
-    sn_monitor_init(&monitor, UINT64_MAX);
+    sn_monitor_init(monitor, UINT64_MAX);
     for (size_t index = 0U; index < SN_MONITOR_EVENT_CAPACITY + 1U; ++index) {
         make_tcp_frame(frame, (uint8_t)(index & 0xffU),
                        (uint16_t)(1000U + index), 250U, 443U);
         frame[ETHERNET_LENGTH + 13U] = (uint8_t)(index >> 8);
         packet = capture_packet(frame, sizeof(frame), (long)index + 1L);
         if (index < SN_MONITOR_EVENT_CAPACITY) {
-            assert(sn_monitor_process(&monitor, &packet) == SN_MONITOR_PROCESSED);
+            assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
         } else {
-            assert(sn_monitor_process(&monitor, &packet) == SN_MONITOR_EVENT_DROPPED);
+            assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_EVENT_DROPPED);
         }
     }
-    assert(monitor.event_count == SN_MONITOR_EVENT_CAPACITY);
-    assert(monitor.stats.dropped_events == 1U);
+    assert(monitor->event_count == SN_MONITOR_EVENT_CAPACITY);
+    assert(monitor->stats.dropped_events == 1U);
 }
 
 static void test_three_second_rate_sampling_and_reset(void)

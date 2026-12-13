@@ -18,16 +18,28 @@ struct sn_ui_priority_port {
     uint16_t port;
 };
 
-#define SN_CONFIG_PAYLOAD_ACK_COMMENT \
-    "## User has acknowledged to behave ethically and inspect only authorized traffic."
-#define SN_CONFIG_FULL_DECODE_ACK_COMMENT \
-    "## User acknowledges Telnet hex display can expose credentials and private traffic."
+#define SN_CONFIG_DECODE_ACK_COMMENT \
+    "## User acknowledges built-in decoding, raw headers, payload display, packet bytes, and CVE request inspection may expose sensitive data and is authorized for this network."
+#define SN_CONFIG_PLUGIN_ACK_COMMENT \
+    "## User acknowledges external decoder plugins are trusted native code and may inspect all captured packet data."
+
+/* Deprecated compatibility names retained for out-of-tree callers for one release. */
+#define SN_CONFIG_PAYLOAD_ACK_COMMENT SN_CONFIG_DECODE_ACK_COMMENT
+#define SN_CONFIG_FULL_DECODE_ACK_COMMENT SN_CONFIG_DECODE_ACK_COMMENT
+#define SN_CONFIG_MDNS_FULL_DECODE_ACK_COMMENT SN_CONFIG_DECODE_ACK_COMMENT
+#define SN_CONFIG_SCAN_FULL_DECODE_ACK_COMMENT SN_CONFIG_DECODE_ACK_COMMENT
+#define SN_CONFIG_CVE_2026_142748_ACK_COMMENT SN_CONFIG_DECODE_ACK_COMMENT
 
 struct sn_app_config {
+    unsigned int startup_delay_ms;
+    bool startup_wait_for_space;
     bool inspect_payloads;
-    bool payload_display_acknowledged;
+    bool decode_acknowledged;
+    bool external_plugins_acknowledged;
     bool full_decode;
-    bool full_decode_acknowledged;
+    bool mdns_full_decode;
+    bool scan_full_decode;
+    bool cve_2026_142748_detection;
     bool resolve_external_addr;
     bool show_raw_flows;
     bool tainted_extensions;
@@ -36,6 +48,7 @@ struct sn_app_config {
     uint8_t hide_protocols[SN_CONFIG_HIDE_PROTOCOL_CAPACITY];
     size_t hide_protocol_count;
     char priority_log_path[SN_PRIORITY_LOG_PATH_CAPACITY];
+    char cve_detection_log_path[SN_PRIORITY_LOG_PATH_CAPACITY];
     unsigned long priority_log_max_bytes;
     unsigned int priority_log_keep;
     enum sn_decoder_mode decoder_modes[SN_DECODER_MODULE_COUNT];

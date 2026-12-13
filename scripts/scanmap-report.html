@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Scanmap | Priority observations</title>
+<style>
+:root { color-scheme: light; --ink:#142727; --muted:#596b69; --line:#cbd8d4; --paper:#f4f8f6; --sea:#d8e9e9; --accent:#b9472f; --land:#a3b8a4; }
+* { box-sizing:border-box; letter-spacing:0; }
+body { margin:0; background:var(--paper); color:var(--ink); font-family:Georgia,serif; }
+header { background:#173832; color:#f5fbf7; border-bottom:4px solid #d78057; }
+header .inner, main { max-width:1440px; margin:auto; padding:22px 28px; }
+header .inner { display:flex; align-items:end; justify-content:space-between; gap:20px; }
+h1 { font-size:29px; line-height:1.05; margin:4px 0 0; font-weight:normal; }
+.eyebrow, label, th, .metric-label { font:700 11px/1.3 Verdana,sans-serif; text-transform:uppercase; letter-spacing:0; }
+.eyebrow { color:#b9d8c8; }
+header p { color:#c8dcd3; font:12px/1.5 Verdana,sans-serif; margin:0; max-width:360px; }
+.controls { display:flex; flex-wrap:wrap; gap:18px; align-items:end; border-bottom:1px solid var(--line); padding-bottom:18px; }
+label { display:grid; gap:7px; color:var(--muted); }
+input, select { font:14px Verdana,sans-serif; border:1px solid #aebfba; border-radius:3px; background:white; color:var(--ink); padding:9px; min-height:38px; }
+input { width:min(280px, 85vw); }
+.metrics { display:flex; gap:28px; margin-left:auto; }
+.metric strong { display:block; font-size:23px; font-weight:normal; }
+.metric-label { color:var(--muted); }
+.workspace { display:grid; grid-template-columns:minmax(0, 2fr) minmax(250px, 1fr); gap:28px; padding:22px 0; }
+.section-heading { display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin-bottom:12px; }
+h2 { font-size:20px; font-weight:normal; margin:0; }
+.muted { color:var(--muted); font:12px/1.5 Verdana,sans-serif; }
+canvas { width:100%; aspect-ratio:2/1; display:block; background:var(--sea); border:1px solid #aac6c1; cursor:pointer; }
+.detail { border-left:1px solid var(--line); padding-left:24px; min-width:0; }
+.detail h3 { font:20px/1.3 Verdana,sans-serif; overflow-wrap:anywhere; margin:0 0 14px; }
+dl { display:grid; grid-template-columns:95px minmax(0, 1fr); gap:10px 12px; margin:0; font:13px/1.5 Verdana,sans-serif; }
+dt { color:var(--muted); } dd { margin:0; overflow-wrap:anywhere; }
+.table-section { border-top:1px solid var(--line); padding-top:20px; }
+.table-wrap { overflow:auto; }
+table { border-collapse:collapse; width:100%; min-width:660px; font:13px/1.5 Verdana,sans-serif; }
+th { color:var(--muted); text-align:left; border-bottom:1px solid #9db2aa; padding:10px 9px; }
+td { padding:10px 9px; border-bottom:1px solid #dce5e0; vertical-align:top; }
+tr.active { background:#e4efea; }
+button { font:inherit; border:0; background:transparent; color:#14594a; text-decoration:underline; padding:0; text-align:left; cursor:pointer; }
+button:focus-visible, input:focus-visible, select:focus-visible, canvas:focus-visible { outline:3px solid #d78057; outline-offset:2px; }
+.notice { margin:20px 0 0; color:var(--muted); font:12px/1.6 Verdana,sans-serif; }
+@media(max-width:720px) { header .inner, main { padding:18px 16px; } header .inner { align-items:start; flex-direction:column; } .metrics { width:100%; margin-left:0; } .workspace { grid-template-columns:1fr; } .detail { border-left:0; border-top:1px solid var(--line); padding:18px 0 0; } }
+</style>
+</head>
+<body>
+<header><div class="inner"><div><div class="eyebrow">Sniffit NG / offline analysis</div><h1>Priority observations</h1></div><p>Source addresses are unauthenticated claims. Locations are approximate.</p></div></header>
+<main>
+<div class="controls">
+<label>UTC day<select id="day"><option value="">All days</option></select></label>
+<label>Filter sources<input id="search" type="search" placeholder="IP, port, or organization"></label>
+<div class="metrics"><div class="metric"><strong id="source-count">0</strong><span class="metric-label">Sources</span></div><div class="metric"><strong id="packet-count">0</strong><span class="metric-label">Packets</span></div><div class="metric"><strong id="located-count">0</strong><span class="metric-label">Located</span></div></div>
+</div>
+<div class="workspace">
+<section><div class="section-heading"><h2>Observed locations</h2><span class="muted">Natural Earth / approximate</span></div><canvas id="map" width="1000" height="500" aria-label="Approximate source locations. Select a source in the table for details."></canvas><p class="muted" id="map-status"></p></section>
+<aside class="detail"><div class="section-heading"><h2>Source details</h2></div><div id="detail" class="muted">Select a source from the table.</div></aside>
+</div>
+<section class="table-section"><div class="section-heading"><h2>Sources</h2><span class="muted">Includes sources without locations</span></div><div class="table-wrap"><table><thead><tr><th>Claimed source IP</th><th>Packets</th><th>Ports</th><th>Observed days</th><th>Runs</th><th>Organization</th></tr></thead><tbody id="rows"></tbody></table></div><p class="notice">Repeated IP addresses are observations, not proof of the same host. An absent observation does not establish that traffic stopped. Capture and log retention can be incomplete.</p></section>
+<section class="table-section"><div class="section-heading"><h2>Collection runs</h2><span class="muted">Duration is processing time, not capture timestamp span</span></div><div class="table-wrap"><table><thead><tr><th>Run ID</th><th>Source</th><th>Started UTC</th><th>Ended UTC</th><th>Duration</th><th>Boundary status</th></tr></thead><tbody id="sessions"></tbody></table></div></section>
+</main>
+<script type="application/json" id="report-data">__SCANMAP_DATA__</script>
+<script type="application/json" id="world-data">__SCANMAP_WORLD__</script>
+<script>
+const report = JSON.parse(document.getElementById('report-data').textContent);
+const world = JSON.parse(document.getElementById('world-data').textContent);
+const all = report.features.map(item => ({...item.properties, coordinates:item.geometry.coordinates})).concat(report.unlocated.map(item => ({...item, coordinates:null})));
+const dayControl = document.getElementById('day');
+const searchControl = document.getElementById('search');
+const rows = document.getElementById('rows');
+const detail = document.getElementById('detail');
+const sessionRows = document.getElementById('sessions');
+const canvas = document.getElementById('map');
+const context = canvas.getContext('2d');
+let selected = null;
+let markers = [];
+const days = [...new Set(all.flatMap(item => Object.keys(item.days)))].sort().reverse();
+for (const day of days) { const option = document.createElement('option'); option.value = day; option.textContent = day; dayControl.append(option); }
+function visible() {
+  const day = dayControl.value;
+  const query = searchControl.value.trim().toLowerCase();
+  return all.filter(item => (!day || item.days[day]) && [item.ip, item.org || '', item.isp || '', Object.keys(item.ports).join(' ')].join(' ').toLowerCase().includes(query)).sort((first, second) => (day ? second.days[day].packets - first.days[day].packets : second.packets - first.packets) || first.ip.localeCompare(second.ip));
+}
+function addDetail(list, label, value) { const term = document.createElement('dt'); const description = document.createElement('dd'); term.textContent = label; description.textContent = value; list.append(term, description); }
+function formatUnix(value) { const date = new Date(value * 1000); return Number.isFinite(date.getTime()) ? date.toISOString().replace('.000Z', 'Z') : 'Unknown'; }
+function renderSessions() {
+  sessionRows.replaceChildren();
+  for (const [id, session] of Object.entries(report.sessions).sort((first, second) => (first[1].started_unix || 0) - (second[1].started_unix || 0))) {
+    const row = document.createElement('tr');
+    const status = `${session.start_observed ? 'start observed' : 'start not retained'}; ${session.end_observed ? 'end observed' : 'end not observed'}`;
+    for (const value of [id, session.source || 'unknown', formatUnix(session.started_unix), formatUnix(session.ended_unix), session.elapsed_ms === undefined ? 'unknown' : `${(session.elapsed_ms / 1000).toFixed(1)} s`, status]) { const cell = document.createElement('td'); cell.textContent = value; row.append(cell); }
+    sessionRows.append(row);
+  }
+}
+function showDetail(item) {
+  detail.replaceChildren();
+  if (!item) { detail.textContent = 'Select a source from the table.'; return; }
+  const title = document.createElement('h3'); title.textContent = item.ip;
+  const list = document.createElement('dl');
+  addDetail(list, 'Packets', String(item.packets));
+  addDetail(list, 'First seen', item.first_seen);
+  addDetail(list, 'Last seen', item.last_seen);
+  addDetail(list, 'Ports', Object.entries(item.ports).map(([port, count]) => `${port} (${count})`).join(', ') || 'None');
+  addDetail(list, 'Location', [item.city, item.region, item.country].filter(Boolean).join(', ') || 'Unavailable');
+  addDetail(list, 'Organization', item.org || item.isp || 'Unavailable');
+  const sessions = Object.keys(item.sessions);
+  addDetail(list, 'Runs', sessions.length ? sessions.map(id => { const session = report.sessions[id] || {}; return `${id} (${session.source || 'unknown'}; ${session.elapsed_ms === undefined ? 'end not observed' : `${(session.elapsed_ms / 1000).toFixed(1)} s`})`; }).join(', ') : 'Unknown');
+  if (item.unknown_session_packets) addDetail(list, 'Legacy', `${item.unknown_session_packets} packets with unknown run`);
+  detail.append(title, list);
+}
+function renderTable(items) {
+  rows.replaceChildren();
+  for (const item of items) {
+    const row = document.createElement('tr'); row.classList.toggle('active', selected === item.ip);
+    const first = document.createElement('td'); const button = document.createElement('button'); button.textContent = item.ip;
+    button.addEventListener('click', () => { selected = item.ip; render(); }); first.append(button); row.append(first);
+    const day = dayControl.value;
+    for (const value of [day ? item.days[day].packets : item.packets, Object.keys(day ? item.days[day].ports : item.ports).join(', '), Object.keys(item.days).length, Object.keys(item.sessions).length, item.org || item.isp || '']) { const cell = document.createElement('td'); cell.textContent = String(value); row.append(cell); }
+    rows.append(row);
+  }
+}
+function project(point) { return [(point[0] + 180) * canvas.width / 360, (90 - point[1]) * canvas.height / 180]; }
+function drawMap(items) {
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = '#d8e9e9'; context.fillRect(0, 0, canvas.width, canvas.height);
+  context.strokeStyle = '#bfd5d1'; context.lineWidth = 1;
+  for (let lon = -120; lon <= 120; lon += 60) { const x = project([lon, 0])[0]; context.beginPath(); context.moveTo(x, 0); context.lineTo(x, canvas.height); context.stroke(); }
+  for (let lat = -60; lat <= 60; lat += 30) { const y = project([0, lat])[1]; context.beginPath(); context.moveTo(0, y); context.lineTo(canvas.width, y); context.stroke(); }
+  context.fillStyle = '#a3b8a4'; context.strokeStyle = '#829f8d';
+  for (const feature of world.features) {
+    const polygons = feature.geometry.type === 'Polygon' ? [feature.geometry.coordinates] : feature.geometry.type === 'MultiPolygon' ? feature.geometry.coordinates : [];
+    for (const polygon of polygons) { context.beginPath(); for (const ring of polygon) { ring.forEach((point, index) => { const [x, y] = project(point); if (index === 0) context.moveTo(x, y); else context.lineTo(x, y); }); context.closePath(); } context.fill('evenodd'); context.stroke(); }
+  }
+  markers = [];
+  for (const item of items) { if (!item.coordinates) continue; const [x, y] = project(item.coordinates); markers.push({x, y, item}); context.beginPath(); context.arc(x, y, selected === item.ip ? 7 : 5, 0, Math.PI * 2); context.fillStyle = selected === item.ip ? '#173832' : '#b9472f'; context.fill(); context.strokeStyle = '#fff'; context.stroke(); }
+  document.getElementById('map-status').textContent = `${markers.length} located; ${items.length - markers.length} without coordinates.`;
+}
+function render() {
+  const items = visible();
+  document.getElementById('source-count').textContent = items.length;
+  document.getElementById('packet-count').textContent = items.reduce((sum, item) => sum + (dayControl.value ? item.days[dayControl.value].packets : item.packets), 0);
+  document.getElementById('located-count').textContent = items.filter(item => item.coordinates).length;
+  renderTable(items); drawMap(items); showDetail(items.find(item => item.ip === selected));
+}
+canvas.addEventListener('click', event => { const bounds = canvas.getBoundingClientRect(); const x = (event.clientX - bounds.left) * canvas.width / bounds.width; const y = (event.clientY - bounds.top) * canvas.height / bounds.height; const marker = markers.find(item => Math.hypot(item.x - x, item.y - y) <= 12); if (marker) { selected = marker.item.ip; render(); } });
+dayControl.addEventListener('change', render); searchControl.addEventListener('input', render); renderSessions(); render();
+</script>
+</body>
+</html>
