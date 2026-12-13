@@ -958,7 +958,7 @@ int main(void)
             assert(write(master_fd, "192.0.2.190\n", sizeof("192.0.2.190\n") - 1U) ==
                 (ssize_t)(sizeof("192.0.2.190\n") - 1U));
             assert(read_until(master_fd, output, sizeof(output), &output_length,
-                     "224.0.0.251", 3000));
+                              "192.0.2.190:All/0", 3000));
             assert(write(master_fd, "\n", 1U) == 1);
             assert(read_until(master_fd, output, sizeof(output), &output_length,
                      "Services A/B: mDNS / mDNS", 1000));
