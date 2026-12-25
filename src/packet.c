@@ -5,12 +5,14 @@
 #define ETHERNET_HEADER_LENGTH 14U
 #define LINUX_SLL_HEADER_LENGTH 16U
 #define IPV4_MIN_HEADER_LENGTH 20U
+#define IPV6_HEADER_LENGTH 40U
 #define TCP_MIN_HEADER_LENGTH 20U
 #define UDP_HEADER_LENGTH 8U
 #define ICMP_MIN_HEADER_LENGTH 4U
 #define IGMP_MIN_HEADER_LENGTH 8U
 #define VRRP_MIN_HEADER_LENGTH 8U
 #define IPV4_ETHERTYPE 0x0800U
+#define IPV6_ETHERTYPE 0x86ddU
 #define VLAN_ETHERTYPE 0x8100U
 #define QINQ_ETHERTYPE 0x88a8U
 #define PROVIDER_VLAN_ETHERTYPE 0x9100U
@@ -40,6 +42,97 @@ static bool ipv4_checksum_valid(const uint8_t *header, size_t header_length)
     }
 
     return sum == 0xffffU;
+}
+
+enum sn_packet_result sn_packet_parse_ipv6(
+    const uint8_t *captured,
+    size_t captured_length,
+    struct sn_ipv6_packet_view *view)
+{
+    size_t payload_length;
+
+    if (view == NULL) {
+        return SN_PACKET_MALFORMED;
+    }
+    *view = (struct sn_ipv6_packet_view){0};
+    if (captured == NULL) {
+        return SN_PACKET_MALFORMED;
+    }
+    if (captured_length < IPV6_HEADER_LENGTH) {
+        return SN_PACKET_TRUNCATED;
+    }
+    if ((captured[0] >> 4) != 6U) {
+        return SN_PACKET_MALFORMED;
+    }
+
+    payload_length = read_be16(captured + 4U);
+    if (payload_length == 0U && captured[6] == 0U) {
+        return SN_PACKET_UNSUPPORTED;
+    }
+    if (payload_length > captured_length - IPV6_HEADER_LENGTH) {
+        return SN_PACKET_TRUNCATED;
+    }
+
+    memcpy(view->source_ipv6, captured + 8U, sizeof(view->source_ipv6));
+    memcpy(view->destination_ipv6, captured + 24U, sizeof(view->destination_ipv6));
+    view->traffic_class = (uint8_t)((captured[0] << 4) | (captured[1] >> 4));
+    view->flow_label = ((uint32_t)(captured[1] & 0x0fU) << 16) |
+                       ((uint32_t)captured[2] << 8) | captured[3];
+    view->next_header = captured[6];
+    view->hop_limit = captured[7];
+    view->ipv6_packet = captured;
+    view->ipv6_packet_length = IPV6_HEADER_LENGTH + payload_length;
+    view->payload = captured + IPV6_HEADER_LENGTH;
+    view->payload_length = payload_length;
+    return SN_PACKET_OK;
+}
+
+enum sn_packet_result sn_packet_parse_link_ipv6(
+    const uint8_t *captured,
+    size_t captured_length,
+    enum sn_packet_link_type link_type,
+    struct sn_ipv6_packet_view *view)
+{
+    size_t network_offset;
+    size_t protocol_offset;
+    uint16_t ethertype;
+
+    if (view == NULL) {
+        return SN_PACKET_MALFORMED;
+    }
+    *view = (struct sn_ipv6_packet_view){0};
+    if (captured == NULL) {
+        return SN_PACKET_MALFORMED;
+    }
+    if (link_type == SN_PACKET_LINK_ETHERNET) {
+        network_offset = ETHERNET_HEADER_LENGTH;
+        protocol_offset = 12U;
+    } else if (link_type == SN_PACKET_LINK_LINUX_SLL) {
+        network_offset = LINUX_SLL_HEADER_LENGTH;
+        protocol_offset = 14U;
+    } else {
+        return SN_PACKET_UNSUPPORTED;
+    }
+    if (captured_length < network_offset) {
+        return SN_PACKET_TRUNCATED;
+    }
+
+    ethertype = read_be16(captured + protocol_offset);
+    for (size_t vlan_depth = 0U; is_vlan_ethertype(ethertype); ++vlan_depth) {
+        if (vlan_depth == 2U) {
+            return SN_PACKET_MALFORMED;
+        }
+        if (captured_length - network_offset < 4U) {
+            return SN_PACKET_TRUNCATED;
+        }
+        ethertype = read_be16(captured + network_offset + 2U);
+        network_offset += 4U;
+    }
+    if (ethertype != IPV6_ETHERTYPE) {
+        return SN_PACKET_UNSUPPORTED;
+    }
+    return sn_packet_parse_ipv6(captured + network_offset,
+                                captured_length - network_offset, view);
 }
 
 enum sn_packet_result sn_packet_parse_ethernet_ipv4(

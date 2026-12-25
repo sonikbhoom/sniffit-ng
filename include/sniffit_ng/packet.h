@@ -39,6 +39,30 @@ struct sn_packet_view {
     size_t payload_length;
 };
 
+struct sn_ipv6_packet_view {
+    uint8_t source_ipv6[16];
+    uint8_t destination_ipv6[16];
+    uint8_t traffic_class;
+    uint32_t flow_label;
+    uint8_t next_header;
+    uint8_t hop_limit;
+    const uint8_t *ipv6_packet;
+    size_t ipv6_packet_length;
+    const uint8_t *payload;
+    size_t payload_length;
+};
+
+enum sn_packet_result sn_packet_parse_ipv6(
+    const uint8_t *captured,
+    size_t captured_length,
+    struct sn_ipv6_packet_view *view);
+
+enum sn_packet_result sn_packet_parse_link_ipv6(
+    const uint8_t *captured,
+    size_t captured_length,
+    enum sn_packet_link_type link_type,
+    struct sn_ipv6_packet_view *view);
+
 enum sn_packet_result sn_packet_parse_ethernet_ipv4(
     const uint8_t *captured,
     size_t captured_length,

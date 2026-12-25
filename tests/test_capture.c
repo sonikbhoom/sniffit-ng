@@ -97,6 +97,66 @@ static void test_offline_sll_preserves_link_type(void)
     assert(unlink(path) == 0);
 }
 
+static void test_offline_ipv6_parser_and_eof(void)
+{
+    char path[4096];
+    char error[256] = {0};
+    uint8_t frame[62U] = {0};
+    struct pcap_pkthdr header = {0};
+    struct sn_capture_packet packet;
+    struct sn_ipv6_packet_view view;
+    struct sn_capture *capture;
+    pcap_t *dead_capture;
+    pcap_dumper_t *dumper;
+    int fd;
+
+    assert(sn_test_temp_template(path, sizeof(path), "sniffit-ng-ipv6"));
+    fd = mkstemp(path);
+    assert(fd >= 0);
+    assert(close(fd) == 0);
+    dead_capture = pcap_open_dead(DLT_EN10MB, 256);
+    assert(dead_capture != NULL);
+    dumper = pcap_dump_open(dead_capture, path);
+    assert(dumper != NULL);
+
+    write_be16(frame + 12U, 0x86ddU);
+    frame[14] = 0x60U;
+    write_be16(frame + 18U, 8U);
+    frame[20] = 17U;
+    frame[21] = 64U;
+    frame[22] = 0x20U;
+    frame[53] = 2U;
+    write_be16(frame + 58U, 8U);
+    header.caplen = sizeof(frame);
+    header.len = sizeof(frame);
+    pcap_dump((u_char *)dumper, &header, frame);
+    header.caplen = sizeof(frame) - 1U;
+    pcap_dump((u_char *)dumper, &header, frame);
+    header.caplen = sizeof(frame);
+    frame[14] = 0x40U;
+    pcap_dump((u_char *)dumper, &header, frame);
+    assert(pcap_dump_flush(dumper) == 0);
+    pcap_dump_close(dumper);
+    pcap_close(dead_capture);
+
+    capture = sn_capture_open_offline(path, error, sizeof(error));
+    assert(capture != NULL);
+    assert(sn_capture_next(capture, &packet, error, sizeof(error)) == SN_CAPTURE_PACKET);
+    assert(sn_packet_parse_link_ipv6(packet.data, packet.captured_length,
+                                     packet.link_type, &view) == SN_PACKET_OK);
+    assert(view.source_ipv6[0] == 0x20U && view.destination_ipv6[15] == 2U);
+    assert(view.next_header == 17U && view.payload_length == 8U);
+    assert(sn_capture_next(capture, &packet, error, sizeof(error)) == SN_CAPTURE_PACKET);
+    assert(sn_packet_parse_link_ipv6(packet.data, packet.captured_length,
+                                     packet.link_type, &view) == SN_PACKET_TRUNCATED);
+    assert(sn_capture_next(capture, &packet, error, sizeof(error)) == SN_CAPTURE_PACKET);
+    assert(sn_packet_parse_link_ipv6(packet.data, packet.captured_length,
+                                     packet.link_type, &view) == SN_PACKET_MALFORMED);
+    assert(sn_capture_next(capture, &packet, error, sizeof(error)) == SN_CAPTURE_EOF);
+    sn_capture_close(capture);
+    assert(unlink(path) == 0);
+}
+
 static void test_unsupported_link_type_is_rejected(void)
 {
     char path[4096];
@@ -124,6 +184,7 @@ int main(void)
 {
     test_offline_packet_lifetime_and_eof();
     test_offline_sll_preserves_link_type();
+    test_offline_ipv6_parser_and_eof();
     test_unsupported_link_type_is_rejected();
     test_invalid_sources_and_arguments();
     puts("capture tests passed");

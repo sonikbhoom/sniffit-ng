@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(sniffit_ng VERSION 0.1.7 LANGUAGES C)
+project(sniffit_ng VERSION 0.1.8 LANGUAGES C)
 
 include(GNUInstallDirs)
 
@@ -334,7 +334,7 @@ if(BUILD_TESTING)
     add_test(NAME flow_state COMMAND test_flow)
 
     add_executable(test_capture tests/test_capture.c)
-    target_link_libraries(test_capture PRIVATE sniffit_capture PkgConfig::PCAP)
+    target_link_libraries(test_capture PRIVATE sniffit_capture sniffit_packet PkgConfig::PCAP)
     target_compile_definitions(test_capture PRIVATE _DEFAULT_SOURCE)
     if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(test_capture PRIVATE
