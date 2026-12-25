@@ -208,7 +208,7 @@ This is the canonical list of open project work. Add newly agreed TODOs here und
 
 | Status | Task |
 | --- | --- |
-| [ ] | Add bounded IPv6 parsing, then implement ICMPv6/Neighbor Discovery, DHCPv6, OSPFv3, and RIPng with malformed and truncated fixtures. |
+| [ ] | Add bounded IPv6 parsing, then implement ICMPv6/Neighbor Discovery, DHCPv6, OSPFv3, and RIPng with malformed and truncated fixtures. In progress: an isolated IPv6 base-header parser accepts Ethernet/SLL framing and up to two VLAN tags; packet views borrow captured bytes and validate only the base header and declared payload length. IPv6 jumbograms are unsupported. Extension headers, fragmentation, transport validation, monitor/flow integration, capture filtering, and UI support remain open; the application does not yet display IPv6 traffic. |
 | [ ] | Add non-IP Ethernet/link-layer parsing for ARP, LLDP/CDP, STP/RSTP, and LACP before enabling their placeholder decoders. |
 | [ ] | Implement the remaining routing and gateway protocols: BGP, OSPFv2, IS-IS, RIP, HSRP, and GLBP, with their framing and parser prerequisites. |
 | [ ] | Implement bounded MPLS, GRE, IP-in-IP, VXLAN, and Geneve decoding/inner-frame dispatch with recursion and size limits. |
@@ -216,7 +216,7 @@ This is the canonical list of open project work. Add newly agreed TODOs here und
 
 ### Protocol Decoder Backlog
 
-The capture/parser foundation is currently Ethernet plus IPv4. Prioritize decoders that fit that foundation first, and treat IPv6 or other link types as explicit prerequisite work rather than pretending their packets are already supported.
+The monitor's capture/parser path currently handles Ethernet or SLL plus IPv4. The separate IPv6 base-header parser is not integrated into that path. Prioritize decoders that fit the integrated foundation first, and treat IPv6 or other link types as explicit prerequisite work rather than pretending their packets are already supported.
 
 **Next on current Ethernet/IPv4 path:**
 

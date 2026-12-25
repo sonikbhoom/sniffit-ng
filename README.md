@@ -17,9 +17,11 @@ ctest --test-dir build --output-on-failure
 
 ## Executive Summary
 
-Sniffit NG 0.1.7 is a lightweight terminal network monitor and packet analyzer. Watch a network interface live or open a saved capture. Sniffit groups packets into connections, shows traffic in both directions, and displays selected details about supported protocols. This can help you see whether a connection attempt received a reply and where an exchange may have stopped. It cannot prove that an application worked or determine whether traffic is malicious.
+Sniffit NG 0.1.8 is a lightweight terminal network monitor and packet analyzer. Watch a network interface live or open a saved capture. Sniffit groups packets into connections, shows traffic in both directions, and displays selected details about supported protocols. This can help you see whether a connection attempt received a reply and where an exchange may have stopped. It cannot prove that an application worked or determine whether traffic is malicious.
 
 Use Sniffit NG only on systems and networks you own or have permission to monitor. Normal display shows summaries, not packet contents. Packet recording and payload viewing are separate, opt-in features with privacy checks.
+
+Version 0.1.8 adds an isolated IPv6 base-header parser with Ethernet, Linux cooked v1 and VLAN framing tests. IPv6 capture dispatch, extension-header parsing, flow tracking and display are not yet integrated.
 
 ### Recent updates in 0.1.7
 
