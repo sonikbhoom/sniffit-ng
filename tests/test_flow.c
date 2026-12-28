@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static struct sn_flow_table test_flow_tables[18];
+static struct sn_flow_table test_flow_tables[20];
 static size_t test_flow_table_index = 0U;
 
 struct packet_fixture {
@@ -118,6 +118,28 @@ static void test_reverse_packets_update_one_flow(void)
     assert(flow->bytes[1] == 80U);
 }
 
+static void test_tls_sessions_group_ephemeral_client_ports(void)
+{
+    struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
+    const struct sn_flow *flow;
+    struct packet_fixture first = make_tcp_packet(1U, 12345U, 2U, 443U, 60U);
+    struct packet_fixture reverse = make_tcp_packet(2U, 443U, 1U, 12345U, 80U);
+    struct packet_fixture second = make_tcp_packet(1U, 12346U, 2U, 443U, 70U);
+
+    bind_packet_buffer(&first);
+    bind_packet_buffer(&reverse);
+    bind_packet_buffer(&second);
+    sn_flow_table_init(table, UINT64_MAX);
+
+    assert(sn_flow_table_update(table, &first.view, 10U, &flow) == SN_FLOW_CREATED);
+    assert(flow != NULL && flow->tls_session);
+    assert(sn_flow_table_update(table, &reverse.view, 20U, &flow) == SN_FLOW_UPDATED);
+    assert(flow->packets[0] == 1U && flow->packets[1] == 1U);
+    assert(sn_flow_table_update(table, &second.view, 30U, &flow) == SN_FLOW_UPDATED);
+    assert(sn_flow_table_count(table) == 1U);
+    assert(flow->packets[0] == 2U && flow->packets[1] == 1U);
+}
+
 static void test_syn_only_flow_requires_header_only_syn_packets(void)
 {
     struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
@@ -148,7 +170,7 @@ static void test_idle_timeout_expires_flow(void)
 {
     struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
     const struct sn_flow *flow;
-    struct packet_fixture packet = make_tcp_packet(1U, 12345U, 2U, 443U, 60U);
+    struct packet_fixture packet = make_tcp_packet(1U, 12345U, 2U, 8443U, 60U);
 
     bind_packet_buffer(&packet);
     sn_flow_table_init(table, 50U);
@@ -547,6 +569,34 @@ static void test_ipv6_flows_share_reverse_pairs_and_expire(void)
     assert(sn_flow_table_count(table) == 1U);
 }
 
+static void test_ipv6_tls_sessions_group_ephemeral_client_ports(void)
+{
+    struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
+    struct sn_ipv6_packet_view first = {0};
+    struct sn_ipv6_packet_view second = {0};
+    const struct sn_flow *flow = NULL;
+
+    sn_flow_table_init(table, UINT64_MAX);
+    first.next_header = 6U;
+    first.source_port = 12345U;
+    first.destination_port = 443U;
+    first.ipv6_packet = (const uint8_t *)"ipv6-first";
+    first.ipv6_packet_length = 10U;
+    first.source_ipv6[0] = 0x20U;
+    first.source_ipv6[15] = 1U;
+    first.destination_ipv6[0] = 0x20U;
+    first.destination_ipv6[15] = 2U;
+
+    second = first;
+    second.source_port = 12346U;
+
+    assert(sn_flow_table_update_ipv6(table, &first, 10U, &flow) == SN_FLOW_CREATED);
+    assert(flow != NULL && flow->tls_session);
+    assert(sn_flow_table_update_ipv6(table, &second, 20U, &flow) == SN_FLOW_UPDATED);
+    assert(sn_flow_table_count(table) == 1U);
+    assert(flow->packets[0] == 2U);
+}
+
 static void test_ipv6_icmpv6_and_ndp_decode_history(void)
 {
     struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
@@ -686,6 +736,7 @@ static void test_nemesiis_detection_is_config_gated(void)
 int main(void)
 {
     test_reverse_packets_update_one_flow();
+    test_tls_sessions_group_ephemeral_client_ports();
     test_syn_only_flow_requires_header_only_syn_packets();
     test_idle_timeout_expires_flow();
     test_invalid_and_unsupported_packets();
@@ -700,6 +751,7 @@ int main(void)
     test_ipv6_flows_share_reverse_pairs_and_expire();
     test_ipv6_icmpv6_and_ndp_decode_history();
     test_ipv6_dhcp6_decode_history();
+    test_ipv6_tls_sessions_group_ephemeral_client_ports();
     test_ipv6_ospfv3_decode_history();
     test_ipv6_ripng_decode_history();
     test_nemesiis_detection_is_config_gated();

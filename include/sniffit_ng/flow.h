@@ -43,6 +43,7 @@ struct sn_icmp_echo_sample {
 struct sn_flow {
     bool active;
     bool dns_session;
+    bool tls_session;
     bool icmp_echo_session;
     bool tcp_syn_only_no_payload;
     bool tcp_payload_seen;
