@@ -17,8 +17,15 @@
 #define SN_FLOW_SECURITY_ADVISORY_CAPACITY 160U
 #define SN_FLOW_DEFAULT_DECODE_HISTORY_CAPACITY 16U
 
+enum sn_address_family {
+    SN_ADDRESS_FAMILY_IPV4,
+    SN_ADDRESS_FAMILY_IPV6
+};
+
 struct sn_flow_endpoint {
+    enum sn_address_family address_family;
     uint8_t ipv4[4];
+    uint8_t ipv6[16];
     uint16_t port;
 };
 
@@ -97,6 +104,12 @@ void sn_flow_table_set_nemesiis_detection(struct sn_flow_table *table, bool enab
 enum sn_flow_update_result sn_flow_table_update(
     struct sn_flow_table *table,
     const struct sn_packet_view *packet,
+    uint64_t timestamp_ns,
+    const struct sn_flow **flow_out);
+
+enum sn_flow_update_result sn_flow_table_update_ipv6(
+    struct sn_flow_table *table,
+    const struct sn_ipv6_packet_view *packet,
     uint64_t timestamp_ns,
     const struct sn_flow **flow_out);
 

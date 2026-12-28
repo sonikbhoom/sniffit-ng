@@ -44,6 +44,86 @@ static bool ipv4_checksum_valid(const uint8_t *header, size_t header_length)
     return sum == 0xffffU;
 }
 
+static enum sn_packet_result parse_ipv6_extension_headers(
+    const uint8_t *packet_payload,
+    size_t payload_length,
+    uint8_t base_next_header,
+    uint8_t *terminal_next_header,
+    uint8_t *extension_header_count,
+    bool *fragmented,
+    bool *fragment_more,
+    uint16_t *fragment_offset,
+    uint32_t *fragment_identification,
+    const uint8_t **transport,
+    size_t *transport_length)
+{
+    const uint8_t *cursor = packet_payload;
+    size_t remaining = payload_length;
+    uint8_t next_header = base_next_header;
+
+    *transport = packet_payload;
+    *transport_length = payload_length;
+    *terminal_next_header = next_header;
+    *extension_header_count = 0U;
+    *fragmented = false;
+    *fragment_more = false;
+    *fragment_offset = 0U;
+    *fragment_identification = 0U;
+
+    while (next_header == 0U || next_header == 43U || next_header == 44U ||
+           next_header == 51U) {
+        size_t header_length;
+
+        if (*extension_header_count == 8U) {
+            return SN_PACKET_UNSUPPORTED;
+        }
+        if (remaining < 2U) {
+            return SN_PACKET_TRUNCATED;
+        }
+        if (next_header == 44U) {
+            uint16_t fragment_word;
+
+            if (remaining < 8U) {
+                return SN_PACKET_TRUNCATED;
+            }
+            fragment_word = read_be16(cursor + 2U);
+            *fragmented = true;
+            *fragment_more = (fragment_word & 0x0001U) != 0U;
+            *fragment_offset = (uint16_t)(((uint32_t)(fragment_word & 0xfff8U) >> 3U) * 8U);
+            *fragment_identification = ((uint32_t)cursor[4] << 24) |
+                                       ((uint32_t)cursor[5] << 16) |
+                                       ((uint32_t)cursor[6] << 8) |
+                                       (uint32_t)cursor[7];
+            next_header = cursor[0];
+            header_length = 8U;
+        } else if (next_header == 51U) {
+            if (remaining < 12U) {
+                return SN_PACKET_TRUNCATED;
+            }
+            header_length = (size_t)(cursor[1] + 2U) * 4U;
+            if (header_length < 12U || header_length > remaining) {
+                return SN_PACKET_MALFORMED;
+            }
+            next_header = cursor[0];
+        } else {
+            header_length = (size_t)(cursor[1] + 1U) * 8U;
+            if (header_length < 8U || header_length > remaining) {
+                return SN_PACKET_MALFORMED;
+            }
+            next_header = cursor[0];
+        }
+
+        ++*extension_header_count;
+        cursor += header_length;
+        remaining -= header_length;
+    }
+
+    *terminal_next_header = next_header;
+    *transport = cursor;
+    *transport_length = remaining;
+    return SN_PACKET_OK;
+}
+
 enum sn_packet_result sn_packet_parse_ipv6(
     const uint8_t *captured,
     size_t captured_length,
@@ -66,7 +146,24 @@ enum sn_packet_result sn_packet_parse_ipv6(
     }
 
     payload_length = read_be16(captured + 4U);
-    if (payload_length == 0U && captured[6] == 0U) {
+    if (payload_length == 0U && captured[6] != 0U) {
+        if (captured[6] == 59U) {
+            memcpy(view->source_ipv6, captured + 8U, sizeof(view->source_ipv6));
+            memcpy(view->destination_ipv6, captured + 24U, sizeof(view->destination_ipv6));
+            view->traffic_class = (uint8_t)((captured[0] << 4) | (captured[1] >> 4));
+            view->flow_label = ((uint32_t)(captured[1] & 0x0fU) << 16) |
+                               ((uint32_t)captured[2] << 8) | captured[3];
+            view->base_next_header = captured[6];
+            view->next_header = captured[6];
+            view->hop_limit = captured[7];
+            view->ipv6_packet = captured;
+            view->ipv6_packet_length = IPV6_HEADER_LENGTH;
+            view->payload = captured + IPV6_HEADER_LENGTH;
+            view->payload_length = 0U;
+            view->transport = captured + IPV6_HEADER_LENGTH;
+            view->transport_length = 0U;
+            return SN_PACKET_OK;
+        }
         return SN_PACKET_UNSUPPORTED;
     }
     if (payload_length > captured_length - IPV6_HEADER_LENGTH) {
@@ -78,12 +175,143 @@ enum sn_packet_result sn_packet_parse_ipv6(
     view->traffic_class = (uint8_t)((captured[0] << 4) | (captured[1] >> 4));
     view->flow_label = ((uint32_t)(captured[1] & 0x0fU) << 16) |
                        ((uint32_t)captured[2] << 8) | captured[3];
+    view->base_next_header = captured[6];
     view->next_header = captured[6];
     view->hop_limit = captured[7];
     view->ipv6_packet = captured;
     view->ipv6_packet_length = IPV6_HEADER_LENGTH + payload_length;
-    view->payload = captured + IPV6_HEADER_LENGTH;
-    view->payload_length = payload_length;
+
+    if (payload_length == 0U) {
+        const uint8_t *hop = captured + IPV6_HEADER_LENGTH;
+        size_t hop_length;
+        size_t option_offset;
+        bool jumbo_option = false;
+
+        if (captured_length - IPV6_HEADER_LENGTH < 8U) {
+            return SN_PACKET_TRUNCATED;
+        }
+        hop_length = (size_t)(hop[1] + 1U) * 8U;
+        if (hop_length > captured_length - IPV6_HEADER_LENGTH) {
+            return SN_PACKET_TRUNCATED;
+        }
+        option_offset = 2U;
+        while (option_offset < hop_length) {
+            uint8_t option_type = hop[option_offset];
+            if (option_type == 0U) {
+                ++option_offset;
+                continue;
+            }
+            if (option_offset + 1U >= hop_length) {
+                return SN_PACKET_TRUNCATED;
+            }
+            {
+                size_t option_length = hop[option_offset + 1U];
+                if (option_type == 0xc2U) {
+                    if (option_length != 4U || option_offset + 6U > hop_length) {
+                        return SN_PACKET_MALFORMED;
+                    }
+                    {
+                        uint32_t jumbo_length = ((uint32_t)hop[option_offset + 2U] << 24) |
+                                                ((uint32_t)hop[option_offset + 3U] << 16) |
+                                                ((uint32_t)hop[option_offset + 4U] << 8) |
+                                                (uint32_t)hop[option_offset + 5U];
+                        if (jumbo_length <= 65535U) {
+                            return SN_PACKET_MALFORMED;
+                        }
+                        view->jumbogram = true;
+                        view->jumbo_payload_length = jumbo_length;
+                        jumbo_option = true;
+                    }
+                }
+                if (option_offset + 2U + option_length > hop_length) {
+                    return SN_PACKET_TRUNCATED;
+                }
+                option_offset += 2U + option_length;
+            }
+        }
+        if (!jumbo_option) {
+            return SN_PACKET_MALFORMED;
+        }
+        view->ipv6_packet_length = IPV6_HEADER_LENGTH;
+        view->payload = NULL;
+        view->payload_length = 0U;
+        return SN_PACKET_UNSUPPORTED;
+    }
+
+    {
+        enum sn_packet_result extension_result = parse_ipv6_extension_headers(
+            captured + IPV6_HEADER_LENGTH,
+            payload_length,
+            view->base_next_header,
+            &view->next_header,
+            &view->extension_header_count,
+            &view->fragmented,
+            &view->fragment_more,
+            &view->fragment_offset,
+            &view->fragment_identification,
+            &view->transport,
+            &view->transport_length);
+        if (extension_result != SN_PACKET_OK) {
+            return extension_result;
+        }
+    }
+
+    view->payload = view->transport;
+    view->payload_length = view->transport_length;
+
+    if (view->fragmented && view->fragment_offset != 0U) {
+        view->payload = view->transport;
+        view->payload_length = view->transport_length;
+    } else if (view->next_header == 6U) {
+        size_t tcp_header_length;
+        if (view->transport_length < TCP_MIN_HEADER_LENGTH) {
+            return SN_PACKET_MALFORMED;
+        }
+        tcp_header_length = (size_t)(view->transport[12] >> 4) * 4U;
+        if (tcp_header_length < TCP_MIN_HEADER_LENGTH || tcp_header_length > view->transport_length) {
+            return SN_PACKET_MALFORMED;
+        }
+        view->source_port = read_be16(view->transport);
+        view->destination_port = read_be16(view->transport + 2U);
+        view->transport_header_present = true;
+        view->payload = view->transport + tcp_header_length;
+        view->payload_length = view->transport_length - tcp_header_length;
+        view->transport_length = tcp_header_length;
+    } else if (view->next_header == 58U) {
+        if (view->transport_length < 4U) {
+            return SN_PACKET_MALFORMED;
+        }
+        view->icmpv6_type = view->transport[0];
+        view->icmpv6_code = view->transport[1];
+        if (view->icmpv6_type == 128U || view->icmpv6_type == 129U) {
+            if (view->transport_length < 8U) {
+                return SN_PACKET_MALFORMED;
+            }
+            view->icmpv6_identifier = read_be16(view->transport + 4U);
+            view->icmpv6_sequence = read_be16(view->transport + 6U);
+            view->payload = view->transport + 8U;
+            view->payload_length = view->transport_length - 8U;
+        } else {
+            view->payload = view->transport + 4U;
+            view->payload_length = view->transport_length - 4U;
+        }
+        view->transport_header_present = true;
+    } else if (view->next_header == 17U) {
+        size_t udp_length;
+        if (view->transport_length < UDP_HEADER_LENGTH) {
+            return SN_PACKET_MALFORMED;
+        }
+        udp_length = read_be16(view->transport + 4U);
+        if (udp_length < UDP_HEADER_LENGTH || udp_length > view->transport_length) {
+            return SN_PACKET_MALFORMED;
+        }
+        view->source_port = read_be16(view->transport);
+        view->destination_port = read_be16(view->transport + 2U);
+        view->transport_header_present = true;
+        view->transport_length = udp_length;
+        view->payload = view->transport + UDP_HEADER_LENGTH;
+        view->payload_length = udp_length - UDP_HEADER_LENGTH;
+    }
     return SN_PACKET_OK;
 }
 

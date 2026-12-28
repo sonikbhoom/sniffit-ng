@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(sniffit_ng VERSION 0.1.8 LANGUAGES C)
+project(sniffit_ng VERSION 0.1.9 LANGUAGES C)
 
 include(GNUInstallDirs)
 
@@ -22,6 +22,9 @@ set(SNIFFIT_NG_CUSTOM_PROTOCOL_DECODER_SOURCE "" CACHE FILEPATH
 
 add_library(sniffit_packet STATIC src/packet.c)
 target_include_directories(sniffit_packet PUBLIC include)
+
+add_library(sniffit_ipv6_reassembly STATIC src/ipv6_reassembly.c)
+target_include_directories(sniffit_ipv6_reassembly PUBLIC include)
 
 add_library(sniffit_inspect STATIC src/packet_inspect.c)
 target_include_directories(sniffit_inspect PUBLIC include)
@@ -141,7 +144,7 @@ target_link_libraries(sniffit_arp_ui PUBLIC sniffit_arp PkgConfig::NCURSESW)
 
 add_library(sniffit_monitor STATIC src/monitor.c)
 target_include_directories(sniffit_monitor PUBLIC include)
-target_link_libraries(sniffit_monitor PUBLIC sniffit_capture sniffit_flow)
+target_link_libraries(sniffit_monitor PUBLIC sniffit_capture sniffit_flow sniffit_ipv6_reassembly)
 
 add_library(sniffit_payload_log STATIC src/payload_log.c)
 target_include_directories(sniffit_payload_log PUBLIC include)
@@ -313,6 +316,15 @@ if(BUILD_TESTING)
         )
     endif()
     add_test(NAME packet_parser COMMAND test_packet)
+
+    add_executable(test_ipv6_reassembly tests/test_ipv6_reassembly.c)
+    target_link_libraries(test_ipv6_reassembly PRIVATE sniffit_ipv6_reassembly)
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(test_ipv6_reassembly PRIVATE
+            -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
+        )
+    endif()
+    add_test(NAME ipv6_reassembly COMMAND test_ipv6_reassembly)
 
     add_executable(test_protocol_decode tests/test_protocol_decode.c)
     target_include_directories(test_protocol_decode PRIVATE src)

@@ -29,10 +29,13 @@ struct ui_detail_context {
     bool payload_inspection_active;
     bool *capture_polling;
     const char **capture_status;
+    int history_top;
 };
 
+#define CTRL_L 12
+
 enum {
-    UI_DETAIL_HISTORY_LINES = 8192,
+    UI_DETAIL_HISTORY_LINES = 16384,
     UI_BACKGROUND_REFRESH_INTERVAL_NS = 1000000000U,
     UI_COLOR_SSH_TELNET = 1,
     UI_COLOR_LOCAL_ADDRESS
@@ -96,6 +99,21 @@ static const char *protocol_name(uint8_t protocol)
     default:
         return "IP";
     }
+}
+
+static const char *format_flow_endpoint(const struct sn_flow_endpoint *endpoint,
+                                         char *output,
+                                         size_t output_capacity)
+{
+    if (endpoint->address_family == SN_ADDRESS_FAMILY_IPV6) {
+        if (inet_ntop(AF_INET6, endpoint->ipv6, output, (socklen_t)output_capacity) != NULL) {
+            return output;
+        }
+    } else if (inet_ntop(AF_INET, endpoint->ipv4, output, (socklen_t)output_capacity) != NULL) {
+        return output;
+    }
+    (void)snprintf(output, output_capacity, "?");
+    return output;
 }
 
 static const char *flow_port_text(const struct sn_flow *flow,
@@ -229,7 +247,8 @@ static void draw_screen(struct sn_monitor *monitor,
     size_t title_length;
     size_t visible_rows;
 
-    if (monitor->full_decode_enabled || monitor->mdns_full_decode_enabled) {
+    if (monitor->full_decode_enabled || monitor->mdns_full_decode_enabled ||
+        monitor->all_full_decode_enabled) {
         (void)snprintf(title, sizeof(title),
                        "Sniffit NG | FULL DECODE");
     }
@@ -310,13 +329,11 @@ static void draw_screen(struct sn_monitor *monitor,
         attr_t session_attributes = row_attributes |
             priority_attributes;
 
-        (void)inet_ntop(AF_INET, flow->endpoints[0].ipv4,
-                        endpoint_a, sizeof(endpoint_a));
+        (void)format_flow_endpoint(&flow->endpoints[0], endpoint_a, sizeof(endpoint_a));
         if (flow->icmp_echo_session) {
             (void)snprintf(endpoint_b, sizeof(endpoint_b), "*");
         } else {
-            (void)inet_ntop(AF_INET, flow->endpoints[1].ipv4,
-                            endpoint_b, sizeof(endpoint_b));
+            (void)format_flow_endpoint(&flow->endpoints[1], endpoint_b, sizeof(endpoint_b));
         }
         attrset(session_attributes);
         mvprintw((int)row + 3, 0, "%-5s ", protocol_name(flow->protocol));
@@ -477,15 +494,29 @@ static void set_protocol_filter(const char *prompt, struct sn_ui_flow_filter *fi
     filter->show_all_protocols = false;
 }
 
+static bool same_flow_endpoint(const struct sn_flow_endpoint *left,
+                               const struct sn_flow_endpoint *right)
+{
+    if (left->address_family != right->address_family) {
+        return false;
+    }
+    if (left->address_family == SN_ADDRESS_FAMILY_IPV6) {
+        if (memcmp(left->ipv6, right->ipv6, sizeof(left->ipv6)) != 0) {
+            return false;
+        }
+    } else if (memcmp(left->ipv4, right->ipv4, sizeof(left->ipv4)) != 0) {
+        return false;
+    }
+    return left->port == right->port;
+}
+
 static bool same_flow_identity(const struct sn_flow *left, const struct sn_flow *right)
 {
     return left->protocol == right->protocol &&
            left->dns_session == right->dns_session &&
            left->icmp_echo_session == right->icmp_echo_session &&
-           memcmp(left->endpoints[0].ipv4, right->endpoints[0].ipv4, 4U) == 0 &&
-           left->endpoints[0].port == right->endpoints[0].port &&
-           memcmp(left->endpoints[1].ipv4, right->endpoints[1].ipv4, 4U) == 0 &&
-           left->endpoints[1].port == right->endpoints[1].port;
+           same_flow_endpoint(&left->endpoints[0], &right->endpoints[0]) &&
+           same_flow_endpoint(&left->endpoints[1], &right->endpoints[1]);
 }
 
 static void discard_monitor_events(struct sn_monitor *monitor)
@@ -535,13 +566,24 @@ static void append_icmp_sample(WINDOW *history,
 static void append_hex_rows(WINDOW *history,
                             const uint8_t *bytes,
                             size_t length,
-                            bool with_ascii)
+                            bool with_ascii,
+                            bool fit_width)
 {
-    for (size_t offset = 0U; offset < length; offset += 16U) {
+    size_t row_capacity = 16U;
+
+    if (fit_width && with_ascii && getmaxx(history) > 10) {
+        row_capacity = (size_t)(getmaxx(history) - 10) / 4U;
+        if (row_capacity == 0U) {
+            row_capacity = 1U;
+        } else if (row_capacity > 16U) {
+            row_capacity = 16U;
+        }
+    }
+    for (size_t offset = 0U; offset < length; offset += row_capacity) {
         size_t row_length = length - offset;
 
-        if (row_length > 16U) {
-            row_length = 16U;
+        if (row_length > row_capacity) {
+            row_length = row_capacity;
         }
         (void)wprintw(history, "%04zx  ", offset);
         for (size_t index = 0U; index < row_length; ++index) {
@@ -549,7 +591,7 @@ static void append_hex_rows(WINDOW *history,
                           index + 1U == row_length ? "" : " ");
         }
         if (with_ascii) {
-            for (size_t index = row_length; index < 16U; ++index) {
+            for (size_t index = row_length; index < row_capacity; ++index) {
                 (void)waddstr(history, "   ");
             }
             (void)waddstr(history, "  |");
@@ -689,10 +731,9 @@ static bool full_decode_record_matches_flow(
     const struct sn_flow *flow)
 {
     return record != NULL && record->active && flow != NULL &&
-           record->protocol == flow->protocol && record->endpoints[0].port == flow->endpoints[0].port &&
-           record->endpoints[1].port == flow->endpoints[1].port &&
-           memcmp(record->endpoints[0].ipv4, flow->endpoints[0].ipv4, 4U) == 0 &&
-           memcmp(record->endpoints[1].ipv4, flow->endpoints[1].ipv4, 4U) == 0;
+           record->protocol == flow->protocol &&
+           same_flow_endpoint(&record->endpoints[0], &flow->endpoints[0]) &&
+           same_flow_endpoint(&record->endpoints[1], &flow->endpoints[1]);
 }
 
 static bool ssh_header_record_matches_flow(
@@ -713,7 +754,8 @@ static bool flow_is_ssh(const struct sn_flow *flow)
 }
 
 static void append_full_decode_record(WINDOW *history,
-                                      const struct sn_full_decode_record *record)
+                                      const struct sn_full_decode_record *record,
+                                      bool all_full_decode)
 {
     static const struct {
         uint8_t mask;
@@ -818,13 +860,15 @@ static void append_full_decode_record(WINDOW *history,
                       "Capture truncated: %zu of %zu wire bytes were recorded.\n",
                       record->captured_length, record->wire_length);
     }
-    bool telnet_ascii = record->protocol == 6U &&
-                        (record->endpoints[0].port == 23U ||
-                         record->endpoints[1].port == 23U);
-    (void)waddstr(history, telnet_ascii ?
+    bool with_ascii = all_full_decode ||
+                      (record->protocol == 6U &&
+                       (record->endpoints[0].port == 23U ||
+                        record->endpoints[1].port == 23U));
+    (void)waddstr(history, with_ascii ?
         "Hex bytes include headers and payload; printable ASCII is shown at right.\n" :
         "Hex bytes include headers and payload; no ASCII rendering.\n");
-    append_hex_rows(history, record->bytes, record->stored_length, telnet_ascii);
+    append_hex_rows(history, record->bytes, record->stored_length, with_ascii,
+                    all_full_decode);
     (void)waddch(history, '\n');
 }
 
@@ -942,7 +986,7 @@ static void append_ssh_header_record(WINDOW *history,
     (void)waddstr(history,
                   "Hex bytes include link, IPv4, and TCP headers only; "
                   "SSH payload is not stored or displayed.\n");
-    append_hex_rows(history, record->bytes, record->stored_length, false);
+    append_hex_rows(history, record->bytes, record->stored_length, false, false);
     (void)waddch(history, '\n');
 }
 
@@ -968,6 +1012,7 @@ static bool append_latest_full_decode(struct sn_monitor *monitor,
             (void)wprintw(history,
                           "Full Decode: no recent valid %s packet is retained.\n"
                           "Malformed or truncated packets are not attached to flows.\n",
+                          monitor->all_full_decode_enabled ? "flow" :
                           flow->scan_kinds != 0U ? "scan" :
                           flow->protocol == 17U ? "UDP/5353" : "TCP/23");
         }
@@ -976,7 +1021,7 @@ static bool append_latest_full_decode(struct sn_monitor *monitor,
     if (latest->sequence <= *seen_sequence) {
         return false;
     }
-    append_full_decode_record(history, latest);
+    append_full_decode_record(history, latest, monitor->all_full_decode_enabled);
     *seen_sequence = latest->sequence;
     return true;
 }
@@ -988,7 +1033,8 @@ static bool append_latest_ssh_header(struct sn_monitor *monitor,
 {
     const struct sn_ssh_header_record *latest = NULL;
 
-    if (!monitor->ssh_header_view_enabled || !flow_is_ssh(flow)) {
+    if (monitor->all_full_decode_enabled || !monitor->ssh_header_view_enabled ||
+        !flow_is_ssh(flow)) {
         return false;
     }
     for (size_t index = 0U; index < sn_monitor_ssh_header_count(monitor); ++index) {
@@ -1014,12 +1060,14 @@ static bool append_latest_ssh_header(struct sn_monitor *monitor,
     return true;
 }
 
-static void refresh_detail_panel(WINDOW *panel, WINDOW *history, int panel_x)
+static void refresh_detail_panel(WINDOW *panel, WINDOW *history, int panel_x,
+                                 int requested_top)
 {
     int history_height = LINES - 13;
     int latest_line = getcury(history);
-    int top_line = latest_line >= history_height ?
+    int max_top = latest_line >= history_height ?
         latest_line - history_height + 1 : 0;
+    int top_line = requested_top < 0 || requested_top > max_top ? max_top : requested_top;
 
     (void)wnoutrefresh(panel);
     (void)prefresh(history, top_line, 0, 10, panel_x + 2, LINES - 4, COLS - 3);
@@ -1073,7 +1121,8 @@ static void append_matching_events(struct sn_monitor *monitor,
                                    size_t *seen_decode_count,
                                    size_t *seen_decode_next,
                                    uint64_t *seen_full_decode_sequence,
-                                   int panel_x)
+                                   int panel_x,
+                                   int history_top)
 {
     struct sn_monitor_event event;
     bool changed = false;
@@ -1161,7 +1210,8 @@ static void append_matching_events(struct sn_monitor *monitor,
                                          sn_flow_decode_history_at(current_flow, index));
                 }
                 if (latest_full != NULL) {
-                    append_full_decode_record(history, latest_full);
+                    append_full_decode_record(history, latest_full,
+                                              monitor->all_full_decode_enabled);
                     *seen_full_decode_sequence = latest_full->sequence;
                 } else {
                     append_ssh_header_record(history, latest_ssh);
@@ -1172,7 +1222,7 @@ static void append_matching_events(struct sn_monitor *monitor,
         }
     }
     if (changed) {
-        refresh_detail_panel(panel, history, panel_x);
+        refresh_detail_panel(panel, history, panel_x, history_top);
     } else {
         (void)wnoutrefresh(panel);
         (void)doupdate();
@@ -1234,16 +1284,20 @@ static void draw_detail_contents(struct ui_detail_context *context,
                         context->monitor->ssh_header_view_enabled && flow_is_ssh(flow) ?
                             " | SSH HEADER VIEW" : "");
     }
-    (void)mvwprintw(panel, 2, 2, "A %u.%u.%u.%u:%s",
-                    flow->endpoints[0].ipv4[0], flow->endpoints[0].ipv4[1],
-                    flow->endpoints[0].ipv4[2], flow->endpoints[0].ipv4[3],
+    char endpoint_a_text[INET6_ADDRSTRLEN] = "?";
+    char endpoint_b_text[INET6_ADDRSTRLEN] = "?";
+    (void)format_flow_endpoint(&flow->endpoints[0], endpoint_a_text,
+                               sizeof(endpoint_a_text));
+    (void)format_flow_endpoint(&flow->endpoints[1], endpoint_b_text,
+                               sizeof(endpoint_b_text));
+    (void)mvwprintw(panel, 2, 2, "A %s:%s",
+                    endpoint_a_text,
                     flow_port_text(flow, 0U, endpoint_a_port));
     if (flow->icmp_echo_session) {
         (void)mvwprintw(panel, 3, 2, "B *:*");
     } else {
-        (void)mvwprintw(panel, 3, 2, "B %u.%u.%u.%u:%s",
-                        flow->endpoints[1].ipv4[0], flow->endpoints[1].ipv4[1],
-                        flow->endpoints[1].ipv4[2], flow->endpoints[1].ipv4[3],
+        (void)mvwprintw(panel, 3, 2, "B %s:%s",
+                        endpoint_b_text,
                         flow_port_text(flow, 1U, endpoint_b_port));
     }
     (void)mvwprintw(panel, 4, 2, "Services A/B: %s / %s",
@@ -1280,17 +1334,19 @@ static void draw_detail_contents(struct ui_detail_context *context,
         if (flow->icmp_history_count == 0U) {
             (void)waddstr(history, "Waiting for ICMP Echo packets...\n");
         }
-    } else if (flow->protocol == 1U) {
+    } else if (flow->protocol == 1U &&
+               !sn_monitor_flow_has_hex_view(context->monitor, flow)) {
         (void)waddstr(history,
                        "ICMP payload inspection is disabled.\n"
                        "Enable --inspect-payloads and add the acknowledged config comment.\n"
                        "No payload bytes are retained.\n");
     } else if (flow->decode_history_count == 0U) {
-        (void)waddstr(history,
-                       "No protocol summary is available for this flow.\n"
-                       "Payload bytes are hidden.\n");
+        (void)waddstr(history, "No protocol summary is available for this flow.\n");
+        if (!sn_monitor_flow_has_hex_view(context->monitor, flow)) {
+            (void)waddstr(history, "Payload bytes are hidden.\n");
+        }
     }
-    refresh_detail_panel(panel, history, panel_x);
+    refresh_detail_panel(panel, history, panel_x, context->history_top);
 }
 
 static void redraw_detail_background(struct ui_detail_context *context,
@@ -1361,6 +1417,7 @@ static void show_details(struct ui_detail_context *context,
     }
     (void)scrollok(history, true);
     (void)idlok(history, true);
+    context->history_top = -1;
     draw_detail_contents(context, &identity, panel, history, panel_x,
                          &seen_count, &seen_next,
                          &seen_decode_count, &seen_decode_next,
@@ -1379,7 +1436,8 @@ static void show_details(struct ui_detail_context *context,
                                            context->payload_inspection_active,
                                            &seen_count, &seen_next,
                                            &seen_decode_count, &seen_decode_next,
-                                           &seen_full_decode_sequence, panel_x);
+                                           &seen_full_decode_sequence, panel_x,
+                                           context->history_top);
                 }
                 if (*context->capture_polling) {
                     uint64_t now_ns = monotonic_time_ns();
@@ -1394,17 +1452,35 @@ static void show_details(struct ui_detail_context *context,
                                 !same_flow_identity(&identity, highlighted);
 
                             identity = *highlighted;
+                            if (focus_changed) {
+                                context->history_top = -1;
+                            }
                             draw_detail_contents(context, &identity, panel, history,
                                                  panel_x, &seen_count, &seen_next,
                                                  &seen_decode_count, &seen_decode_next,
                                                  &seen_full_decode_sequence,
                                                  focus_changed);
-                            refresh_detail_panel(panel, history, panel_x);
+                            refresh_detail_panel(panel, history, panel_x,
+                                                 context->history_top);
                         }
                         last_background_refresh_ns = now_ns;
                     }
                 }
             }
+            continue;
+        }
+        if (key == CTRL_L) {
+            (void)clearok(curscr, TRUE);
+            (void)clearok(panel, TRUE);
+            (void)clearok(history, TRUE);
+            redraw_detail_background(context, &identity);
+            draw_detail_background(context);
+            draw_detail_contents(context, &identity, panel, history, panel_x,
+                                 &seen_count, &seen_next,
+                                 &seen_decode_count, &seen_decode_next,
+                                 &seen_full_decode_sequence, false);
+            refresh_detail_panel(panel, history, panel_x, context->history_top);
+            last_background_refresh_ns = monotonic_time_ns();
             continue;
         }
         if (key == KEY_RESIZE) {
@@ -1420,7 +1496,7 @@ static void show_details(struct ui_detail_context *context,
                                  &seen_count, &seen_next,
                                  &seen_decode_count, &seen_decode_next,
                                  &seen_full_decode_sequence, false);
-            refresh_detail_panel(panel, history, panel_x);
+            refresh_detail_panel(panel, history, panel_x, context->history_top);
             last_background_refresh_ns = monotonic_time_ns();
             continue;
         }
@@ -1432,8 +1508,30 @@ static void show_details(struct ui_detail_context *context,
                                  &seen_count, &seen_next,
                                  &seen_decode_count, &seen_decode_next,
                                  &seen_full_decode_sequence, false);
-            refresh_detail_panel(panel, history, panel_x);
+            refresh_detail_panel(panel, history, panel_x, context->history_top);
             last_background_refresh_ns = monotonic_time_ns();
+            continue;
+        }
+
+        if (key == KEY_PPAGE || key == KEY_NPAGE || key == KEY_HOME || key == KEY_END) {
+            int history_height = LINES - 13;
+            int latest_line = getcury(history);
+            int max_top = latest_line >= history_height ?
+                latest_line - history_height + 1 : 0;
+            int top_line = context->history_top < 0 || context->history_top > max_top ?
+                max_top : context->history_top;
+            int page = history_height > 1 ? history_height - 1 : 1;
+
+            if (key == KEY_HOME) {
+                context->history_top = 0;
+            } else if (key == KEY_END) {
+                context->history_top = -1;
+            } else if (key == KEY_PPAGE) {
+                context->history_top = top_line > page ? top_line - page : 0;
+            } else {
+                context->history_top = max_top - top_line > page ? top_line + page : -1;
+            }
+            refresh_detail_panel(panel, history, panel_x, context->history_top);
             continue;
         }
 
@@ -1456,6 +1554,7 @@ static void show_details(struct ui_detail_context *context,
                                                                  *context->scroll_start);
                     draw_detail_background(context);
                     identity = *context->flows[next];
+                    context->history_top = -1;
                     draw_detail_contents(context, &identity, panel, history, panel_x,
                                          &seen_count, &seen_next,
                                          &seen_decode_count, &seen_decode_next,

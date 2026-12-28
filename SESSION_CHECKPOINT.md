@@ -123,3 +123,96 @@ Items 1-8 in the earlier Next Work list remain open, plus the new `PLAN.md` inte
 
 ### Recovery
 - Private chat snapshots and the capture live outside the repository (under `~/sniffit-private/`); never stage or publish them.
+
+## Checkpoint - 2026-12-25 (IPv6 foundation)
+
+- Repository: `/home/sonik/src/sniffit/sniffit-ng`, `main` at `aca791e`, published to `origin/main` as 0.1.8. The pre-existing `.github/copilot-instructions.md` modification, this private checkpoint, and untracked honeypot plans/GeoJSON remain local and uncommitted.
+- Added separate bounded IPv6 base-header and Ethernet/SLL link parsers. They expose borrowed payload bytes and up to two VLAN tags; they do not parse extension headers, fragmentation, transport, or jumbograms. The current monitor/capture dispatch and curses UI remain IPv4-only.
+- Added synthetic IPv6 header and framing fixtures plus a generated offline pcap exercising valid, truncated, malformed, and EOF outcomes through libpcap and the parser. No live traffic was captured.
+- Clang 22 ASan/UBSan and GCC 16 Release: each had 32 tests pass and the live-loopback test skipped for unavailable `CAP_NET_RAW`. GitHub Actions run 51797052160 passed both sanitizer tests and packet-fuzzer smoke for the published commit.
+- Next: design bounded extension-header and fragmentation handling, add a family-aware monitor and flow representation, and validate IPv6 end-to-end through generated offline pcap before any curses changes. Keep IPv4 compatibility and resource bounds explicit.
+- User requested a stop near 65% of credits consumed; this session has no available credit-usage indicator, so stopped at the verified parser milestone instead.
+
+## Checkpoint - 2026-12-27 (all-flow ASCII view)
+
+- User authorized a broader in-memory ASCII packet view. `all_full_decode = true` requires the existing built-in decode acknowledgment and is disabled by default; the acknowledgment alone does not enable it. Existing Telnet, mDNS and scan switches remain independent.
+- Accepted IPv4 flows can display captured packet bytes as hex plus sanitized printable ASCII. The view shares eight globally retained frames, each capped at 65,535 bytes; the new all-flow path skips fragmented or capture-truncated records. It does not decrypt traffic or write packet bytes to disk. Display profiles do not limit retention.
+- Added detail-history `PgUp`/`PgDn` and `Home`/`End` navigation. Synthetic offline pcap, monitor, config and PTY tests cover HTTP, encrypted-looking TCP/443 bytes, ICMP, grouped DNS, malformed and truncated packets, EOF, opt-out, ring bounds, size cap and navigation.
+- Clang 22 ASan/UBSan and GCC 16 Release: 32 tests passed in each; live-loopback test skipped for unavailable `CAP_NET_RAW`. The PTY test also passed five consecutive sanitizer runs. No live capture was performed.
+- Work is local and uncommitted on `main` at `aca791e`; the pre-existing local Copilot instruction change and private honeypot artifacts remain untouched. IPv6 base headers are integrated with monitor, family-aware flow grouping and UI formatting for direct TCP/UDP frames. Packet-local ICMPv6 Echo and NDP Neighbor/Router/Redirect summaries are now available. IPv6 extension headers, fragmentation reassembly, DHCPv6, OSPFv3 and RIPng remain open. `Ctrl-L` full repaint and detail paging have synthetic PTY coverage; whole-screen stale-cell snapshot coverage remains open.
+
+## Checkpoint - 2026-12-28 (Ctrl-L detail repaint)
+
+- The `sniffit-ng` detail pane now handles `Ctrl-L` before the generic dismiss-key helper. It requests a full curses redraw and redraws the selected flow/panel/history without changing monitor state or closing the detail panel.
+- Synthetic PTY coverage was strengthened to verify that detail-only text remains present after `Ctrl-L` and that stale detail text is absent. The test passed five consecutive ASan/UBSan runs.
+- The Clang 22 package binary was rebuilt from the local source at `/home/sonik/sniffit-private/builds/clang22-package/package/sniffit-ng` on 2026-12-28. Rebuilding cleared file capabilities, but `CAP_NET_RAW` was restored with `setcap cap_net_raw+p ./sniffit-ng`; `getcap` confirms `cap_net_raw=p`. No live capture was run by the agent.
+
+## Checkpoint - 2026-12-28 (IPv6 family-aware flow integration)
+
+- Integrated direct IPv6 base-header TCP/UDP parsing into the monitor and family-aware flow table. Ethernet/SLL and up to two VLAN tags are covered. IPv6 endpoints now sort and render by address family.
+- The packet view validates direct TCP/UDP lengths and exposes source/destination ports. Flow grouping canonicalizes reverse IPv6 pairs and keeps IPv4 and IPv6 flows separate.
+- Generated offline pcap, parser, flow, monitor and UI-window/PTY tests pass. Clang ASan/UBSan and GCC Release both passed 32 runnable tests; live-loopback remained skipped for the test harness permissions.
+- Remaining IPv6 work: Hop-by-Hop/Routing/Fragment/AH/ESP/No-Next-Headers handling, fragmentation reassembly, ICMPv6/Neighbor Discovery, DHCPv6 and OSPFv3/RIPng. No IPv6 live capture was run by the agent.
+
+## Checkpoint - 2026-12-28 (ICMPv6/NDP warning cleanup)
+
+- Packet-local ICMPv6 Echo/NDP summaries and fixed-capacity IPv6 flow decode-history entries are implemented. ICMPv6 and NDP text is bounded to the 256-byte decode record; ordinary IPv4 decode-history behavior remains unchanged.
+- Replaced potential truncation-formatting in `src/flow.c` with explicit bounded prefix-plus-summary copies. The copy guarantees NUL termination and does not emit decoder text beyond the fixed record size.
+- Clang 22 ASan/UBSan and GCC 16 Release rebuilt successfully after the cleanup. Both complete suites passed 32 runnable tests and skipped one live-loopback test: 33 CTest entries, 32 passed, 1 skipped. No live IPv6 or unrelated-network traffic was captured.
+- Remaining IPv6 work is unchanged: extension-header traversal/classification, fragmentation reassembly, DHCPv6, OSPFv3 and RIPng. NDP stateful analysis remains outside the packet-local summaries.
+
+## Checkpoint - 2026-12-28 (IPv6 extension-header traversal)
+
+- Added bounded Ethernet/SLL IPv6 chain traversal for Hop-by-Hop (0), Routing (43), Fragment (44), AH (51), ESP (50) and No-Next-Header (59) classification. The public packet view now retains the base and terminal next-header values, extension count, and first-fragment metadata: fragment offset in bytes, more-fragments, and identification.
+- Direct TCP/UDP/ICMPv6 parsing resumes only at the terminal post-extension payload for an unfragmented packet or first fragment. Nonzero fragment offsets do not attempt transport parsing or reassembly. ESP payload is terminal/opaque; No-Next-Header exposes no payload.
+- Added parser fixtures for valid Hop-by-Hop→UDP, AH→UDP, Fragment offset/more-fragments, ESP, No-Next-Header, malformed Hop-by-Hop/AH and truncated payload boundaries. Focused parser and flow/monitor tests pass.
+- Clang 22 ASan/UBSan and GCC 16 Release rebuilt successfully. Both complete suites passed 32 runnable tests and skipped one live-loopback test: 33 CTest entries, 32 passed, 1 skipped. No live IPv6 or unrelated-network traffic was captured.
+- Remaining IPv6 work: extension-chain limits/fuzz coverage, fragmentation reassembly, DHCPv6, OSPFv3 and RIPng. Live IPv6 capture remains unverified.
+
+## Checkpoint - 2026-12-28 (IPv6 bounded fragmentation reassembly)
+
+- Added a standalone fixed-capacity IPv6 reassembly table owned by the monitor. Bounds are 16 datagrams, 64 fragments per datagram, 65,535 reassembled payload bytes, and a 30-second packet-timestamp timeout.
+- Reassembly keys source, destination and Fragment identification. It rejects conflicting terminal next headers, conflicting/overlapping data, oversized payloads and excess fragments; duplicate identical fragments can complete an already-ready datagram.
+- The monitor emits no flow event for incomplete fragments. When coverage is complete, it dispatches the reassembled terminal TCP/UDP/ICMPv6 payload through the existing flow and decode path. ESP and unsupported terminal protocols remain bounded and opaque.
+- Synthetic unit and monitor fixtures cover out-of-order completion, duplicate delivery, conflicting overlap, timeout/slot reuse, and deferred flow events. No IPv6 live capture or unrelated-network traffic was used.
+- Clang 22 ASan/UBSan and GCC 16 Release rebuilt successfully after integration. Both complete suites passed 33 runnable tests and skipped one live-loopback test: 34 CTest entries, 33 passed, 1 skipped.
+- Remaining IPv6 work: jumbograms, broad extension-chain fuzz coverage, DHCPv6, OSPFv3 and RIPng. Live IPv6 capture remains unverified.
+
+## Checkpoint - 2026-12-28 (DHCPv6 packet-local decoding)
+
+- Replaced the DHCPv6 placeholder with a bounded packet-local decoder. It reports client/server message names and transaction IDs, relay-forward/relay-reply hop and relay-option counts, and bounded top-level option counts. Relay peer/link address bytes and option values are not displayed.
+- Added UDP/546 and UDP/547 dispatch and IPv6 flow decode-history summaries. The decoder rejects short messages, relay messages shorter than 34 bytes, oversized options and trailing bytes.
+- Added valid Solicitate and Relay-Forward fixtures plus truncated, malformed-relay and malformed-option fixtures. Decoder and IPv6 flow-history focused tests pass.
+- Clang 22 ASan/UBSan and GCC 16 Release rebuilt successfully after integration. Both complete suites passed 33 runnable tests and skipped one live-loopback test: 34 CTest entries, 33 passed, 1 skipped.
+- Remaining IPv6 work: DHCPv6 relay-depth/option-detail policy, OSPFv3, RIPng, broad extension-chain fuzz coverage and live IPv6 capture. The implementation is packet-local and does not reassemble DHCPv6 application streams across UDP or TCP framing.
+
+## Checkpoint - 2026-12-28 (OSPFv3 fixed-header decoding)
+
+- Replaced the OSPFv3 placeholder with bounded fixed-header decoding for IPv6 next-header 89. It validates version 3, packet type and declared 16-byte-or-longer packet length, then summarizes type, length, router ID, area ID, instance ID and checksum.
+- Added direct IPv6 flow decode-history dispatch. It does not infer routes or parse OSPFv3 Hello neighbors, Database Description fields, Link-State Requests, LSAs or authentication details.
+- Added valid fixed-header and malformed type/length/truncated fixtures plus an IPv6 flow-history fixture. Clang ASan/UBSan and GCC 16 Release focused and complete suites pass.
+- Clang 22 ASan/UBSan and GCC 16 Release both passed 33 runnable tests and skipped one live-loopback test: 34 CTest entries, 33 passed, 1 skipped.
+- Remaining IPv6 work: OSPFv3 neighbor/LSA detail, RIPng, DHCPv6 relay/detail policy, broad extension-chain fuzz coverage and live IPv6 capture.
+
+## Checkpoint - 2026-12-28 (RIPng packet-local decoding)
+
+- Replaced the RIPng placeholder with bounded UDP/521 decoding. It validates command, version 1, 4-byte header plus exact 20-byte route-entry framing, prefix length <=128 and metric <=16, then reports command, version and route-entry count.
+- Added IPv6 flow decode-history dispatch and synthetic valid, malformed command/version/prefix and truncated-length fixtures. Prefix addresses, route tags, next-hop values and metric values are not displayed or used for routing decisions.
+- Clang ASan/UBSan focused and complete suites pass. GCC 16 Release produced no RIPng warning after removing a redundant uint8_t range comparison.
+- Remaining IPv6 work: OSPFv3 neighbor/LSA detail, DHCPv6 relay/detail policy, broad extension-chain fuzz coverage, jumbograms and live IPv6 capture.
+
+## Checkpoint - 2026-12-28 (IPv6 jumbogram classification)
+
+- Added explicit `jumbogram` and 32-bit `jumbo_payload_length` fields to the IPv6 packet view.
+- Payload length zero now requires a valid Hop-by-Hop Jumbo Payload option for jumbogram classification. The option must be exactly 4 bytes and declare a length greater than 65,535 bytes.
+- Valid jumbograms are retained as metadata and return `SN_PACKET_UNSUPPORTED`; no jumbo transport payload is borrowed or parsed. Malformed option lengths, non-Jumbo values, missing options and truncated Hop-by-Hop headers return malformed/truncated results.
+- Ordinary IPv6 No-Next-Header zero-payload packets remain accepted with zero transport/payload length.
+- Added parser fixtures and ran both complete suites: Clang ASan/UBSan and GCC 16 Release passed 33 runnable tests and skipped one live-loopback test.
+- Remaining IPv6 work: OSPFv3 neighbor/LSA detail, DHCPv6 relay/detail policy, broad extension-chain fuzz coverage and live IPv6 capture.
+
+## Release 0.1.9 - 2026-12-28
+
+- Incremented the project and package version to 0.1.9.
+- Added bounded IPv6 foundation support across framing, direct TCP/UDP, extension classification, fragmentation reassembly, ICMPv6/NDP, DHCPv6, OSPFv3 fixed headers and RIPng metadata.
+- Extended the authorized live-loopback CTest probe to check both IPv4 and IPv6 UDP observations. The live gate skips without `CAP_NET_RAW`; no live IPv6 capture was successfully verified in this session.
+- Publication does not claim live IPv6 readiness, jumbogram payload assembly or OSPFv3/RIPng stateful analysis.

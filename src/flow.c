@@ -1,5 +1,6 @@
 #include "sniffit_ng/flow.h"
 #include "sniffit_ng/scan_classify.h"
+#include "protocol_decode_internal.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -21,7 +22,16 @@ static uint16_t read_be16(const uint8_t *bytes)
 static int compare_endpoints(const struct sn_flow_endpoint *left,
                              const struct sn_flow_endpoint *right)
 {
-    int address_order = memcmp(left->ipv4, right->ipv4, sizeof(left->ipv4));
+    int address_order;
+
+    if (left->address_family != right->address_family) {
+        return left->address_family < right->address_family ? -1 : 1;
+    }
+    if (left->address_family == SN_ADDRESS_FAMILY_IPV6) {
+        address_order = memcmp(left->ipv6, right->ipv6, sizeof(left->ipv6));
+    } else {
+        address_order = memcmp(left->ipv4, right->ipv4, sizeof(left->ipv4));
+    }
 
     if (address_order != 0) {
         return address_order;
@@ -73,6 +83,8 @@ static enum sn_flow_update_result make_flow_key(
     }
 
     key->protocol = packet->protocol;
+    key->endpoints[0].address_family = SN_ADDRESS_FAMILY_IPV4;
+    key->endpoints[1].address_family = SN_ADDRESS_FAMILY_IPV4;
     memcpy(key->endpoints[0].ipv4, packet->source_ipv4, sizeof(key->endpoints[0].ipv4));
     memcpy(key->endpoints[1].ipv4, packet->destination_ipv4,
            sizeof(key->endpoints[1].ipv4));
@@ -118,6 +130,34 @@ static void increment_saturated(uint64_t *value, uint64_t amount)
     } else {
         *value += amount;
     }
+}
+
+static void copy_decode_summary(char *output,
+                                size_t output_capacity,
+                                const char *prefix,
+                                const char *summary)
+{
+    size_t prefix_length;
+    size_t summary_length;
+
+    if (output == NULL || output_capacity == 0U) {
+        return;
+    }
+    output[0] = '\0';
+    if (prefix == NULL || summary == NULL) {
+        return;
+    }
+    prefix_length = strlen(prefix);
+    if (prefix_length >= output_capacity) {
+        prefix_length = output_capacity - 1U;
+    }
+    memcpy(output, prefix, prefix_length);
+    summary_length = strlen(summary);
+    if (prefix_length + summary_length >= output_capacity) {
+        summary_length = output_capacity - prefix_length - 1U;
+    }
+    memcpy(output + prefix_length, summary, summary_length);
+    output[prefix_length + summary_length] = '\0';
 }
 
 static size_t decode_history_capacity(const struct sn_flow *flow)
@@ -205,6 +245,162 @@ void sn_flow_table_set_nemesiis_detection(struct sn_flow_table *table, bool enab
     if (table != NULL) {
         table->nemesiis_detection = enabled;
     }
+}
+
+enum sn_flow_update_result sn_flow_table_update_ipv6(
+    struct sn_flow_table *table,
+    const struct sn_ipv6_packet_view *packet,
+    uint64_t timestamp_ns,
+    const struct sn_flow **flow_out)
+{
+    struct flow_key key = {0};
+    struct sn_flow *slot = NULL;
+    size_t oldest_index = 0U;
+    bool creating;
+
+    if (flow_out != NULL) {
+        *flow_out = NULL;
+    }
+    if (table == NULL || packet == NULL || packet->ipv6_packet == NULL ||
+        packet->ipv6_packet_length == 0U) {
+        return SN_FLOW_INVALID;
+    }
+
+    key.protocol = packet->next_header;
+    key.endpoints[0].port = packet->source_port;
+    key.endpoints[1].port = packet->destination_port;
+    key.endpoints[0].address_family = SN_ADDRESS_FAMILY_IPV6;
+    key.endpoints[1].address_family = SN_ADDRESS_FAMILY_IPV6;
+    memcpy(key.endpoints[0].ipv6, packet->source_ipv6,
+           sizeof(key.endpoints[0].ipv6));
+    memcpy(key.endpoints[1].ipv6, packet->destination_ipv6,
+           sizeof(key.endpoints[1].ipv6));
+
+    if (compare_endpoints(&key.endpoints[0], &key.endpoints[1]) > 0) {
+        struct sn_flow_endpoint endpoint = key.endpoints[0];
+        key.endpoints[0] = key.endpoints[1];
+        key.endpoints[1] = endpoint;
+        key.direction = 1U;
+    }
+
+    for (size_t index = 0U; index < SN_FLOW_TABLE_CAPACITY; ++index) {
+        struct sn_flow *entry = &table->entries[index];
+
+        if (entry->active && timestamp_ns >= entry->last_seen_ns &&
+            timestamp_ns - entry->last_seen_ns >= table->idle_timeout_ns) {
+            entry->active = false;
+        }
+        if (flow_matches(entry, &key)) {
+            if (timestamp_ns < entry->last_seen_ns) {
+                return SN_FLOW_INVALID;
+            }
+            slot = entry;
+            break;
+        }
+        if (!entry->active && slot == NULL) {
+            slot = entry;
+        } else if (slot == NULL && entry->last_seen_ns < table->entries[oldest_index].last_seen_ns) {
+            oldest_index = index;
+        }
+    }
+
+    if (slot == NULL) {
+        slot = &table->entries[oldest_index];
+    }
+
+    creating = !slot->active || !flow_matches(slot, &key);
+    if (creating) {
+        *slot = (struct sn_flow){0};
+        slot->active = true;
+        slot->protocol = key.protocol;
+        slot->endpoints[0] = key.endpoints[0];
+        slot->endpoints[1] = key.endpoints[1];
+    }
+
+    increment_saturated(&slot->packets[key.direction], 1U);
+    increment_saturated(&slot->bytes[key.direction], packet->ipv6_packet_length);
+    slot->last_seen_ns = timestamp_ns;
+
+    {
+        struct sn_packet_decode_record *record =
+            &slot->decode_history[slot->decode_history_next];
+        if (packet->next_header == 17U && packet->payload != NULL &&
+            (packet->source_port == 521U || packet->destination_port == 521U)) {
+            char ripng_summary[SN_PACKET_DECODE_TEXT_CAPACITY];
+
+            if (sn_decode_ripng(packet->payload, packet->payload_length,
+                                ripng_summary, sizeof(ripng_summary))) {
+                copy_decode_summary(record->text, sizeof(record->text),
+                                    "", ripng_summary);
+            } else {
+                (void)snprintf(record->text, sizeof(record->text),
+                               "IPv6 UDP RIPng payload=%zu",
+                               packet->payload_length);
+            }
+        } else if (packet->next_header == 89U && packet->payload != NULL) {
+            char ospfv3_summary[SN_PACKET_DECODE_TEXT_CAPACITY];
+
+            if (sn_decode_ospf3(packet->payload, packet->payload_length,
+                                ospfv3_summary, sizeof(ospfv3_summary))) {
+                copy_decode_summary(record->text, sizeof(record->text),
+                                    "", ospfv3_summary);
+            } else {
+                (void)snprintf(record->text, sizeof(record->text),
+                               "IPv6 next_header=89 payload=%zu",
+                               packet->payload_length);
+            }
+        } else if (packet->next_header == 17U && packet->payload != NULL &&
+            (packet->source_port == 546U || packet->source_port == 547U ||
+             packet->destination_port == 546U || packet->destination_port == 547U)) {
+            char dhcp6_summary[SN_PACKET_DECODE_TEXT_CAPACITY];
+
+            if (sn_decode_dhcp6(packet->payload, packet->payload_length,
+                                dhcp6_summary, sizeof(dhcp6_summary))) {
+                copy_decode_summary(record->text, sizeof(record->text),
+                                    "", dhcp6_summary);
+            } else {
+                (void)snprintf(record->text, sizeof(record->text),
+                                "IPv6 UDP DHCPv6 payload=%zu",
+                                packet->payload_length);
+            }
+        } else if (packet->next_header == 58U && packet->payload != NULL) {
+            char icmpv6_summary[SN_PACKET_DECODE_TEXT_CAPACITY];
+
+            if (sn_decode_icmpv6(packet->payload, packet->payload_length,
+                                 icmpv6_summary, sizeof(icmpv6_summary))) {
+                copy_decode_summary(record->text, sizeof(record->text),
+                                    "ICMPv6 ", icmpv6_summary);
+            } else {
+                (void)snprintf(record->text, sizeof(record->text),
+                                "IPv6 next_header=58 payload=%zu",
+                                packet->payload_length);
+            }
+            if (packet->payload_length >= 4U &&
+                packet->payload[0] >= 133U && packet->payload[0] <= 137U) {
+                char ndp_summary[SN_PACKET_DECODE_TEXT_CAPACITY];
+
+                if (sn_decode_ndp(packet->payload, packet->payload_length,
+                                  ndp_summary, sizeof(ndp_summary))) {
+                    copy_decode_summary(record->text, sizeof(record->text),
+                                        "ICMPv6 ", ndp_summary);
+                }
+            }
+        } else {
+            (void)snprintf(record->text, sizeof(record->text),
+                           "IPv6 next_header=%u payload=%zu",
+                           packet->next_header, packet->payload_length);
+        }
+        size_t history_capacity = decode_history_capacity(slot);
+        slot->decode_history_next = (slot->decode_history_next + 1U) % history_capacity;
+        if (slot->decode_history_count < history_capacity) {
+            ++slot->decode_history_count;
+        }
+    }
+
+    if (flow_out != NULL) {
+        *flow_out = slot;
+    }
+    return creating ? SN_FLOW_CREATED : SN_FLOW_UPDATED;
 }
 
 enum sn_flow_update_result sn_flow_table_update(

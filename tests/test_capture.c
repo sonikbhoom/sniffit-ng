@@ -126,6 +126,8 @@ static void test_offline_ipv6_parser_and_eof(void)
     frame[21] = 64U;
     frame[22] = 0x20U;
     frame[53] = 2U;
+    write_be16(frame + 54U, 53000U);
+    write_be16(frame + 56U, 53U);
     write_be16(frame + 58U, 8U);
     header.caplen = sizeof(frame);
     header.len = sizeof(frame);
@@ -145,7 +147,9 @@ static void test_offline_ipv6_parser_and_eof(void)
     assert(sn_packet_parse_link_ipv6(packet.data, packet.captured_length,
                                      packet.link_type, &view) == SN_PACKET_OK);
     assert(view.source_ipv6[0] == 0x20U && view.destination_ipv6[15] == 2U);
-    assert(view.next_header == 17U && view.payload_length == 8U);
+    assert(view.next_header == 17U && view.payload_length == 0U);
+    assert(view.transport_header_present);
+    assert(view.source_port == 53000U && view.destination_port == 53U);
     assert(sn_capture_next(capture, &packet, error, sizeof(error)) == SN_CAPTURE_PACKET);
     assert(sn_packet_parse_link_ipv6(packet.data, packet.captured_length,
                                      packet.link_type, &view) == SN_PACKET_TRUNCATED);

@@ -344,6 +344,7 @@ static int replay_pcap(const char *path,
                        bool payload_inspection_enabled,
                        bool cve_2026_142748_detection,
                        bool full_decode_enabled,
+                       bool all_full_decode_enabled,
                        bool mdns_full_decode_enabled,
                        bool show_raw_flows,
                        bool tainted_extensions,
@@ -442,7 +443,8 @@ static int replay_pcap(const char *path,
 
     sn_monitor_init(&monitor, SN_FLOW_DEFAULT_IDLE_TIMEOUT_NS);
     if (!sn_monitor_set_hex_views(&monitor, full_decode_enabled, mdns_full_decode_enabled) ||
-        !configure_scan_monitor(&monitor, scan)) {
+        !configure_scan_monitor(&monitor, scan) ||
+        !sn_monitor_set_all_full_decode(&monitor, all_full_decode_enabled)) {
         fprintf(stderr, "sniffit-ng: could not allocate full-decode history\n");
         sn_monitor_destroy(&monitor);
         (void)scan_db_finish(scan_db, scan);
@@ -533,6 +535,7 @@ static int run_live_capture(const char *device,
                             bool payload_inspection_enabled,
                             bool cve_2026_142748_detection,
                             bool full_decode_enabled,
+                            bool all_full_decode_enabled,
                             bool mdns_full_decode_enabled,
                             bool show_raw_flows,
                             bool tainted_extensions,
@@ -664,7 +667,8 @@ static int run_live_capture(const char *device,
 
     sn_monitor_init(&monitor, SN_FLOW_DEFAULT_IDLE_TIMEOUT_NS);
     if (!sn_monitor_set_hex_views(&monitor, full_decode_enabled, mdns_full_decode_enabled) ||
-        !configure_scan_monitor(&monitor, scan)) {
+        !configure_scan_monitor(&monitor, scan) ||
+        !sn_monitor_set_all_full_decode(&monitor, all_full_decode_enabled)) {
         fprintf(stderr, "sniffit-ng: could not allocate full-decode history\n");
         sn_monitor_destroy(&monitor);
         sn_capture_close(capture);
@@ -847,6 +851,7 @@ int main(int argc, char **argv)
         .wait_for_space = config.startup_wait_for_space,
         .payload_inspection = payload_inspection_enabled,
         .telnet_hex = config.full_decode,
+        .all_packet_hex = config.all_full_decode,
         .mdns_hex = config.mdns_full_decode,
         .tainted_extensions = config.tainted_extensions,
         .payload_logging = payload_logging_enabled,
@@ -873,6 +878,7 @@ int main(int argc, char **argv)
                                   config.decoder_modes[index] == SN_DECODER_RAW;
         }
         if (payload_inspection_enabled || raw_decoder_enabled || config.full_decode ||
+            config.all_full_decode ||
             config.mdns_full_decode || scan.full_decode ||
             config.cve_2026_142748_detection) {
             fprintf(stderr, "%s: sensitive built-in decoding is enabled; detailed protocol, raw header, payload, packet-byte, and CVE request data may contain private information\n", argv[0]);
@@ -897,6 +903,7 @@ int main(int argc, char **argv)
                            payload_inspection_enabled,
                            config.cve_2026_142748_detection,
                            config.full_decode,
+                           config.all_full_decode,
                            config.mdns_full_decode,
                            config.show_raw_flows,
                            config.tainted_extensions, config.decoder_modes,
@@ -913,6 +920,7 @@ int main(int argc, char **argv)
                             payload_logging_enabled, payload_inspection_enabled,
                             config.cve_2026_142748_detection,
                             config.full_decode,
+                            config.all_full_decode,
                             config.mdns_full_decode,
                             config.show_raw_flows, config.tainted_extensions,
                             config.decoder_modes,

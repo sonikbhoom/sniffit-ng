@@ -7,6 +7,11 @@
 #define NANOSECONDS_PER_SECOND 1000000000ULL
 #define NANOSECONDS_PER_MICROSECOND 1000ULL
 
+static uint16_t read_be16(const uint8_t *bytes)
+{
+    return (uint16_t)(((uint16_t)bytes[0] << 8) | (uint16_t)bytes[1]);
+}
+
 static void increment_saturated(uint64_t *value)
 {
     if (*value < UINT64_MAX) {
@@ -72,6 +77,7 @@ void sn_monitor_init(struct sn_monitor *monitor, uint64_t idle_timeout_ns)
     }
     memset(monitor, 0, sizeof(*monitor));
     sn_flow_table_init(&monitor->flows, idle_timeout_ns);
+    sn_ipv6_reassembly_init(&monitor->ipv6_reassembly);
 }
 
 bool sn_monitor_set_full_decode(struct sn_monitor *monitor, bool enabled)
@@ -79,9 +85,10 @@ bool sn_monitor_set_full_decode(struct sn_monitor *monitor, bool enabled)
     return sn_monitor_set_hex_views(monitor, enabled, false);
 }
 
-static bool apply_hex_views(struct sn_monitor *monitor, bool telnet, bool mdns, bool scan)
+static bool apply_hex_views(struct sn_monitor *monitor, bool telnet, bool mdns,
+                            bool scan, bool all)
 {
-    if (telnet || mdns || scan) {
+    if (telnet || mdns || scan || all) {
         if (monitor->full_decode_records == NULL) {
             monitor->full_decode_records = calloc(
                 SN_MONITOR_FULL_DECODE_HISTORY_CAPACITY,
@@ -91,12 +98,14 @@ static bool apply_hex_views(struct sn_monitor *monitor, bool telnet, bool mdns, 
             }
         }
         if (monitor->full_decode_enabled != telnet || monitor->mdns_full_decode_enabled != mdns ||
-            monitor->scan_full_decode_enabled != scan) {
+            monitor->scan_full_decode_enabled != scan ||
+            monitor->all_full_decode_enabled != all) {
             sn_monitor_clear_full_decode(monitor);
         }
         monitor->full_decode_enabled = telnet;
         monitor->mdns_full_decode_enabled = mdns;
         monitor->scan_full_decode_enabled = scan;
+        monitor->all_full_decode_enabled = all;
         return true;
     }
     sn_monitor_clear_full_decode(monitor);
@@ -105,6 +114,7 @@ static bool apply_hex_views(struct sn_monitor *monitor, bool telnet, bool mdns, 
     monitor->full_decode_enabled = false;
     monitor->mdns_full_decode_enabled = false;
     monitor->scan_full_decode_enabled = false;
+    monitor->all_full_decode_enabled = false;
     return true;
 }
 
@@ -113,7 +123,8 @@ bool sn_monitor_set_hex_views(struct sn_monitor *monitor, bool telnet, bool mdns
     if (monitor == NULL) {
         return false;
     }
-    return apply_hex_views(monitor, telnet, mdns, monitor->scan_full_decode_enabled);
+    return apply_hex_views(monitor, telnet, mdns, monitor->scan_full_decode_enabled,
+                           monitor->all_full_decode_enabled);
 }
 
 bool sn_monitor_set_scan_hex_view(struct sn_monitor *monitor, bool enabled)
@@ -122,7 +133,18 @@ bool sn_monitor_set_scan_hex_view(struct sn_monitor *monitor, bool enabled)
         return false;
     }
     return apply_hex_views(monitor, monitor->full_decode_enabled,
-                           monitor->mdns_full_decode_enabled, enabled);
+                           monitor->mdns_full_decode_enabled, enabled,
+                           monitor->all_full_decode_enabled);
+}
+
+bool sn_monitor_set_all_full_decode(struct sn_monitor *monitor, bool enabled)
+{
+    if (monitor == NULL) {
+        return false;
+    }
+    return apply_hex_views(monitor, monitor->full_decode_enabled,
+                           monitor->mdns_full_decode_enabled,
+                           monitor->scan_full_decode_enabled, enabled);
 }
 
 void sn_monitor_set_scan_decode(struct sn_monitor *monitor, bool enabled)
@@ -132,16 +154,22 @@ void sn_monitor_set_scan_decode(struct sn_monitor *monitor, bool enabled)
     }
 }
 
-bool sn_monitor_flow_has_hex_view(const struct sn_monitor *monitor, const struct sn_flow *flow)
+static bool legacy_flow_has_hex_view(const struct sn_monitor *monitor,
+                                     const struct sn_flow *flow)
 {
-    if (monitor == NULL || flow == NULL) {
-        return false;
-    }
     return (monitor->full_decode_enabled && flow->protocol == 6U &&
             (flow->endpoints[0].port == 23U || flow->endpoints[1].port == 23U)) ||
            (monitor->mdns_full_decode_enabled && flow->protocol == 17U && !flow->dns_session &&
             (flow->endpoints[0].port == 5353U || flow->endpoints[1].port == 5353U)) ||
            (monitor->scan_full_decode_enabled && flow->scan_kinds != 0U);
+}
+
+bool sn_monitor_flow_has_hex_view(const struct sn_monitor *monitor, const struct sn_flow *flow)
+{
+    if (monitor == NULL || flow == NULL) {
+        return false;
+    }
+    return monitor->all_full_decode_enabled || legacy_flow_has_hex_view(monitor, flow);
 }
 
 void sn_monitor_clear_full_decode(struct sn_monitor *monitor)
@@ -176,6 +204,7 @@ void sn_monitor_destroy(struct sn_monitor *monitor)
     if (monitor == NULL) {
         return;
     }
+    sn_ipv6_reassembly_clear(&monitor->ipv6_reassembly);
     sn_monitor_clear_full_decode(monitor);
     sn_monitor_clear_ssh_header_view(monitor);
     free(monitor->full_decode_records);
@@ -183,6 +212,7 @@ void sn_monitor_destroy(struct sn_monitor *monitor)
     monitor->full_decode_enabled = false;
     monitor->mdns_full_decode_enabled = false;
     monitor->scan_full_decode_enabled = false;
+    monitor->all_full_decode_enabled = false;
     monitor->ssh_header_view_enabled = false;
 }
 
@@ -237,10 +267,14 @@ static void store_full_decode_record(struct sn_monitor *monitor,
 {
     struct sn_full_decode_record *record;
     size_t stored_length;
+    bool all_packet = monitor->all_full_decode_enabled &&
+                      packet->captured_length >= packet->wire_length &&
+                      view->fragment_offset == 0U && !view->more_fragments;
+    bool legacy_packet = legacy_flow_has_hex_view(monitor, flow) &&
+                         view->transport_header_present && view->transport_length >= 4U &&
+                         !(view->protocol == 17U && view->more_fragments);
 
-    if (monitor->full_decode_records == NULL || !sn_monitor_flow_has_hex_view(monitor, flow) ||
-        !view->transport_header_present || view->transport_length < 4U ||
-        (view->protocol == 17U && view->more_fragments)) {
+    if (monitor->full_decode_records == NULL || (!all_packet && !legacy_packet)) {
         return;
     }
 
@@ -426,6 +460,7 @@ enum sn_monitor_result sn_monitor_process(
     const struct sn_capture_packet *packet)
 {
     struct sn_packet_view view;
+    struct sn_ipv6_packet_view ipv6_view;
     const struct sn_flow *flow = NULL;
     uint64_t timestamp_ns;
     enum sn_packet_result parse_result;
@@ -461,10 +496,124 @@ enum sn_monitor_result sn_monitor_process(
         }
     }
     if (parse_result == SN_PACKET_UNSUPPORTED) {
+        parse_result = sn_packet_parse_link_ipv6(packet->data, packet->captured_length,
+                                                  packet->link_type, &ipv6_view);
+        if (parse_result == SN_PACKET_OK) {
+            enum sn_flow_update_result ipv6_flow_result;
+
+            increment_saturated(&monitor->stats.ipv6_packets);
+            if (ipv6_view.fragmented) {
+                struct sn_ipv6_reassembled_packet completed;
+                enum sn_ipv6_reassembly_result reassembly_result =
+                    sn_ipv6_reassembly_add(&monitor->ipv6_reassembly,
+                                           ipv6_view.source_ipv6,
+                                           ipv6_view.destination_ipv6,
+                                           ipv6_view.fragment_identification,
+                                           ipv6_view.next_header,
+                                           ipv6_view.fragment_offset,
+                                           ipv6_view.fragment_more,
+                                           ipv6_view.transport,
+                                           ipv6_view.transport_length,
+                                           timestamp_ns,
+                                           &completed);
+                if (reassembly_result == SN_IPV6_REASSEMBLY_PENDING) {
+                    return SN_MONITOR_PROCESSED;
+                }
+                if (reassembly_result == SN_IPV6_REASSEMBLY_INVALID) {
+                    increment_saturated(&monitor->stats.invalid_packets);
+                    return SN_MONITOR_INVALID;
+                }
+                if (reassembly_result != SN_IPV6_REASSEMBLY_COMPLETE) {
+                    return SN_MONITOR_PROCESSED;
+                }
+
+                memset(&ipv6_view, 0, sizeof(ipv6_view));
+                memcpy(ipv6_view.source_ipv6, completed.source, sizeof(ipv6_view.source_ipv6));
+                memcpy(ipv6_view.destination_ipv6, completed.destination,
+                       sizeof(ipv6_view.destination_ipv6));
+                ipv6_view.next_header = completed.terminal_next_header;
+                ipv6_view.transport = completed.payload;
+                ipv6_view.transport_length = completed.payload_length;
+                ipv6_view.payload = completed.payload;
+                ipv6_view.payload_length = completed.payload_length;
+                ipv6_view.ipv6_packet = completed.payload;
+                ipv6_view.ipv6_packet_length = completed.payload_length;
+
+                if (ipv6_view.next_header == 6U && ipv6_view.transport_length >= 20U) {
+                    size_t tcp_header_length =
+                        (size_t)(ipv6_view.transport[12] >> 4) * 4U;
+                    if (tcp_header_length >= 20U &&
+                        tcp_header_length <= ipv6_view.transport_length) {
+                        ipv6_view.source_port = read_be16(ipv6_view.transport);
+                        ipv6_view.destination_port = read_be16(ipv6_view.transport + 2U);
+                        ipv6_view.transport_header_present = true;
+                        ipv6_view.payload = ipv6_view.transport + tcp_header_length;
+                        ipv6_view.payload_length = ipv6_view.transport_length - tcp_header_length;
+                        ipv6_view.transport_length = tcp_header_length;
+                    }
+                } else if (ipv6_view.next_header == 17U && ipv6_view.transport_length >= 8U) {
+                    uint16_t udp_length = read_be16(ipv6_view.transport + 4U);
+                    if (udp_length >= 8U && udp_length <= ipv6_view.transport_length) {
+                        ipv6_view.source_port = read_be16(ipv6_view.transport);
+                        ipv6_view.destination_port = read_be16(ipv6_view.transport + 2U);
+                        ipv6_view.transport_header_present = true;
+                        ipv6_view.transport_length = udp_length;
+                        ipv6_view.payload = ipv6_view.transport + 8U;
+                        ipv6_view.payload_length = udp_length - 8U;
+                    }
+                } else if (ipv6_view.next_header == 58U && ipv6_view.transport_length >= 4U) {
+                    ipv6_view.icmpv6_type = ipv6_view.transport[0];
+                    ipv6_view.icmpv6_code = ipv6_view.transport[1];
+                    ipv6_view.transport_header_present = true;
+                    if ((ipv6_view.icmpv6_type == 128U || ipv6_view.icmpv6_type == 129U) &&
+                        ipv6_view.transport_length >= 8U) {
+                        ipv6_view.icmpv6_identifier = read_be16(ipv6_view.transport + 4U);
+                        ipv6_view.icmpv6_sequence = read_be16(ipv6_view.transport + 6U);
+                        ipv6_view.payload = ipv6_view.transport + 8U;
+                        ipv6_view.payload_length = ipv6_view.transport_length - 8U;
+                    } else {
+                        ipv6_view.payload = ipv6_view.transport + 4U;
+                        ipv6_view.payload_length = ipv6_view.transport_length - 4U;
+                    }
+                }
+            }
+
+            if (ipv6_view.next_header == 6U) {
+                increment_saturated(&monitor->stats.tcp_packets);
+            } else if (ipv6_view.next_header == 17U) {
+                increment_saturated(&monitor->stats.udp_packets);
+            }
+            ipv6_flow_result = sn_flow_table_update_ipv6(&monitor->flows, &ipv6_view,
+                                                          timestamp_ns, &flow);
+            if (ipv6_flow_result == SN_FLOW_INVALID) {
+                increment_saturated(&monitor->stats.invalid_packets);
+                return SN_MONITOR_INVALID;
+            }
+            if (flow != NULL) {
+                store_full_decode_record(monitor, packet,
+                    &(struct sn_packet_view){.fragment_offset = 0U,
+                                             .more_fragments = false},
+                    flow);
+            }
+            if (!enqueue_event(monitor,
+                               ipv6_flow_result == SN_FLOW_CREATED ?
+                                   SN_MONITOR_FLOW_CREATED : SN_MONITOR_FLOW_UPDATED,
+                               flow)) {
+                return SN_MONITOR_EVENT_DROPPED;
+            }
+            return SN_MONITOR_PROCESSED;
+        }
+        if (parse_result == SN_PACKET_TRUNCATED) {
+            increment_saturated(&monitor->stats.truncated_packets);
+            return SN_MONITOR_TRUNCATED;
+        }
+        if (parse_result == SN_PACKET_MALFORMED) {
+            increment_saturated(&monitor->stats.malformed_packets);
+            return SN_MONITOR_MALFORMED;
+        }
         increment_saturated(&monitor->stats.unsupported_packets);
-        if (view.ipv4_total_length == 0U ||
-            (!monitor->flows.show_raw_flows &&
-             !monitor->flows.tainted_extensions)) {
+        if (!monitor->flows.show_raw_flows &&
+            !monitor->flows.tainted_extensions) {
             return SN_MONITOR_UNSUPPORTED;
         }
     }

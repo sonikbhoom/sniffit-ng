@@ -39,6 +39,23 @@ bool sn_decode_udp(const struct sn_packet_view *packet,
         sn_decode_ssdp(packet->payload, packet->payload_length, output, output_capacity)) {
         return true;
     }
+    if ((source_port == 521U || destination_port == 521U) &&
+        sn_decode_ripng(packet->payload, packet->payload_length,
+                        application, sizeof(application))) {
+        return sn_decode_result_fits(snprintf(output, output_capacity,
+                        "UDP %u->%u len=%u payload=%zu; %s",
+                        source_port, destination_port, datagram_length,
+                        packet->payload_length, application), output_capacity);
+    }
+    if ((source_port == 546U || source_port == 547U ||
+         destination_port == 546U || destination_port == 547U) &&
+        sn_decode_dhcp6(packet->payload, packet->payload_length,
+                        application, sizeof(application))) {
+        return sn_decode_result_fits(snprintf(output, output_capacity,
+                        "UDP %u->%u len=%u payload=%zu; %s",
+                        source_port, destination_port, datagram_length,
+                        packet->payload_length, application), output_capacity);
+    }
     if ((source_port == 67U || source_port == 68U ||
          destination_port == 67U || destination_port == 68U) &&
         sn_decode_dhcp4(packet->payload, packet->payload_length,

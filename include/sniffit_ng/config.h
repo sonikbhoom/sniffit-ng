@@ -37,6 +37,7 @@ struct sn_app_config {
     bool decode_acknowledged;
     bool external_plugins_acknowledged;
     bool full_decode;
+    bool all_full_decode;
     bool mdns_full_decode;
     bool scan_full_decode;
     bool cve_2026_142748_detection;

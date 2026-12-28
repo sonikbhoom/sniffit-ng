@@ -17,6 +17,11 @@ inspect_payloads = false
 # It retains at most 8 recent frames in memory and may expose credentials.
 full_decode = false
 
+# Show bounded in-memory hex and printable ASCII for accepted flows. This may
+# expose sensitive data; encrypted payloads remain encrypted. Requires the
+# built-in decode acknowledgment above.
+all_full_decode = false
+
 # Optional UDP/5353 packet hex in flow details; independent of TCP/23.
 mdns_full_decode = false
 

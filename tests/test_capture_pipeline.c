@@ -667,6 +667,148 @@ static void verify_ssh_header_pipeline(void)
     assert(unlink(path_template) == 0);
 }
 
+static void verify_ipv6_pipeline(void)
+{
+    char path_template[4096];
+    char error[256] = {0};
+    uint8_t frame[62U] = {0};
+    uint8_t *ip = frame + ETHERNET_LENGTH;
+    struct sn_capture_packet packet;
+    struct sn_capture *capture;
+    struct sn_monitor *monitor = calloc(1U, sizeof(*monitor));
+    struct sn_monitor_event event;
+    pcap_t *dead_capture;
+    pcap_dumper_t *dumper;
+    int descriptor;
+
+    assert(monitor != NULL);
+    assert(sn_test_temp_template(path_template, sizeof(path_template),
+                                 "sniffit-ng-ipv6-pipeline"));
+    descriptor = mkstemp(path_template);
+    assert(descriptor >= 0);
+    assert(close(descriptor) == 0);
+
+    write_be16(frame + 12U, 0x86ddU);
+    ip[0] = 0x60U;
+    write_be16(ip + 4U, 8U);
+    ip[6] = 17U;
+    ip[7] = 64U;
+    ip[8] = 0x20U;
+    ip[23] = 1U;
+    ip[24] = 0x20U;
+    ip[39] = 2U;
+    write_be16(frame + ETHERNET_LENGTH + 40U, 53000U);
+    write_be16(frame + ETHERNET_LENGTH + 42U, 53U);
+    write_be16(frame + ETHERNET_LENGTH + 44U, 8U);
+
+    dead_capture = pcap_open_dead(DLT_EN10MB, (int)sizeof(frame));
+    assert(dead_capture != NULL);
+    dumper = pcap_dump_open(dead_capture, path_template);
+    assert(dumper != NULL);
+    dump_packet(dumper, frame, sizeof(frame), sizeof(frame), 40L);
+    assert(pcap_dump_flush(dumper) == 0);
+    pcap_dump_close(dumper);
+    pcap_close(dead_capture);
+
+    capture = sn_capture_open_offline(path_template, error, sizeof(error));
+    assert(capture != NULL);
+    sn_monitor_init(monitor, UINT64_MAX);
+    assert(sn_monitor_set_all_full_decode(monitor, true));
+    assert(sn_capture_next(capture, &packet, error, sizeof(error)) == SN_CAPTURE_PACKET);
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(monitor->stats.ipv6_packets == 1U);
+    assert(sn_monitor_full_decode_count(monitor) == 1U);
+    assert(sn_flow_table_count(&monitor->flows) == 1U);
+    assert(sn_monitor_next_event(monitor, &event));
+    assert(event.kind == SN_MONITOR_FLOW_CREATED);
+    assert(event.flow.endpoints[0].address_family == SN_ADDRESS_FAMILY_IPV6);
+    assert(sn_capture_next(capture, &packet, error, sizeof(error)) == SN_CAPTURE_EOF);
+
+    sn_monitor_destroy(monitor);
+    free(monitor);
+    sn_capture_close(capture);
+    assert(unlink(path_template) == 0);
+}
+
+static void verify_all_full_decode_pipeline(void)
+{
+    char path_template[4096];
+    char error[256] = {0};
+    uint8_t frame[FRAME_LENGTH + 4U] = {0};
+    uint8_t *ip = frame + ETHERNET_LENGTH;
+    uint8_t *tcp = ip + IPV4_LENGTH;
+    struct sn_capture_packet packet;
+    struct sn_capture *capture;
+    struct sn_monitor *monitor = calloc(1U, sizeof(*monitor));
+    pcap_t *dead_capture;
+    pcap_dumper_t *dumper;
+    int descriptor;
+
+    assert(monitor != NULL);
+    assert(sn_test_temp_template(path_template, sizeof(path_template),
+                                 "sniffit-ng-all-decode-pipeline"));
+    descriptor = mkstemp(path_template);
+    assert(descriptor >= 0);
+    assert(close(descriptor) == 0);
+    write_be16(frame + 12U, 0x0800U);
+    ip[0] = 0x45U;
+    write_be16(ip + 2U, IPV4_LENGTH + TCP_LENGTH + 4U);
+    ip[8] = 64U;
+    ip[9] = 6U;
+    ip[12] = 192U;
+    ip[15] = 1U;
+    ip[16] = 192U;
+    ip[19] = 2U;
+    write_be16(tcp, 40000U);
+    write_be16(tcp + 2U, 80U);
+    tcp[12] = 0x50U;
+    memcpy(frame + FRAME_LENGTH, "GET ", 4U);
+
+    dead_capture = pcap_open_dead(DLT_EN10MB, (int)sizeof(frame));
+    assert(dead_capture != NULL);
+    dumper = pcap_dump_open(dead_capture, path_template);
+    assert(dumper != NULL);
+    dump_packet(dumper, frame, sizeof(frame), sizeof(frame), 30L);
+    write_be16(tcp + 2U, 443U);
+    frame[FRAME_LENGTH] = 0x16U;
+    frame[FRAME_LENGTH + 1U] = 0x03U;
+    frame[FRAME_LENGTH + 2U] = 0x03U;
+    frame[FRAME_LENGTH + 3U] = 0xffU;
+    dump_packet(dumper, frame, sizeof(frame), sizeof(frame), 31L);
+    dump_packet(dumper, frame, sizeof(frame) - 1U, sizeof(frame), 32L);
+    tcp[12] = 0x40U;
+    dump_packet(dumper, frame, sizeof(frame), sizeof(frame), 33L);
+    assert(pcap_dump_flush(dumper) == 0);
+    pcap_dump_close(dumper);
+    pcap_close(dead_capture);
+
+    capture = sn_capture_open_offline(path_template, error, sizeof(error));
+    assert(capture != NULL);
+    sn_monitor_init(monitor, UINT64_MAX);
+    assert(sn_monitor_set_all_full_decode(monitor, true));
+    assert(sn_capture_next(capture, &packet, error, sizeof(error)) == SN_CAPTURE_PACKET);
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(sn_monitor_full_decode_count(monitor) == 1U);
+    assert(sn_capture_next(capture, &packet, error, sizeof(error)) == SN_CAPTURE_PACKET);
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(sn_monitor_full_decode_count(monitor) == 2U);
+    assert(memcmp(sn_monitor_full_decode_at(monitor, 0U)->bytes + FRAME_LENGTH,
+                  "GET ", 4U) == 0);
+    assert(sn_monitor_full_decode_at(monitor, 1U)->bytes[FRAME_LENGTH + 3U] == 0xffU);
+    assert(sn_capture_next(capture, &packet, error, sizeof(error)) == SN_CAPTURE_PACKET);
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_TRUNCATED);
+    assert(sn_capture_next(capture, &packet, error, sizeof(error)) == SN_CAPTURE_PACKET);
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_MALFORMED);
+    assert(sn_monitor_full_decode_count(monitor) == 2U);
+    assert(sn_flow_table_count(&monitor->flows) == 2U);
+    assert(sn_capture_next(capture, &packet, error, sizeof(error)) == SN_CAPTURE_EOF);
+
+    sn_monitor_destroy(monitor);
+    free(monitor);
+    sn_capture_close(capture);
+    assert(unlink(path_template) == 0);
+}
+
 int main(void)
 {
     char path[80];
@@ -839,6 +981,8 @@ int main(void)
     verify_arp_sll_pipeline();
 #endif
     verify_ssh_header_pipeline();
+    verify_ipv6_pipeline();
+    verify_all_full_decode_pipeline();
     verify_arp_pipeline();
     puts("capture pipeline tests passed");
     return 0;

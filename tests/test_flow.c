@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static struct sn_flow_table test_flow_tables[16];
+static struct sn_flow_table test_flow_tables[18];
 static size_t test_flow_table_index = 0U;
 
 struct packet_fixture {
@@ -499,6 +499,168 @@ static void test_local_icmp_echoes_share_one_session(void)
     assert(sn_flow_table_count(table) == 2U);
 }
 
+static void test_ipv6_flows_share_reverse_pairs_and_expire(void)
+{
+    struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
+    struct sn_ipv6_packet_view outbound = {0};
+    struct sn_ipv6_packet_view inbound = {0};
+    const struct sn_flow *flow = NULL;
+
+    outbound.ipv6_packet = (const uint8_t *)"ipv6-out";
+    outbound.ipv6_packet_length = 8U;
+    outbound.payload_length = 8U;
+    outbound.next_header = 6U;
+    outbound.source_port = 40000U;
+    outbound.destination_port = 80U;
+    outbound.source_ipv6[0] = 0x20U;
+    outbound.source_ipv6[15] = 1U;
+    outbound.destination_ipv6[0] = 0x20U;
+    outbound.destination_ipv6[15] = 2U;
+    outbound.next_header = 6U;
+    outbound.source_port = 40000U;
+    outbound.destination_port = 80U;
+
+    inbound = outbound;
+    memcpy(inbound.source_ipv6, outbound.destination_ipv6, 16U);
+    memcpy(inbound.destination_ipv6, outbound.source_ipv6, 16U);
+    inbound.source_port = 80U;
+    inbound.destination_port = 40000U;
+
+    sn_flow_table_init(table, 100U);
+    assert(sn_flow_table_update_ipv6(table, &outbound, 10U, &flow) == SN_FLOW_CREATED);
+    assert(flow != NULL);
+    assert(flow->endpoints[0].address_family == SN_ADDRESS_FAMILY_IPV6);
+    assert(flow->endpoints[1].address_family == SN_ADDRESS_FAMILY_IPV6);
+    assert(flow->endpoints[0].port == 40000U);
+    assert(flow->endpoints[1].port == 80U);
+    assert(flow->packets[0] == 1U);
+    assert(sn_flow_table_update_ipv6(table, &inbound, 20U, &flow) == SN_FLOW_UPDATED);
+    assert(flow->packets[0] == 1U && flow->packets[1] == 1U);
+
+    assert(sn_flow_table_update_ipv6(table, &outbound, 9U, &flow) == SN_FLOW_INVALID);
+
+    outbound.next_header = 17U;
+    assert(sn_flow_table_update_ipv6(table, &outbound, 30U, &flow) == SN_FLOW_CREATED);
+    assert(sn_flow_table_count(table) == 2U);
+
+    assert(sn_flow_table_update_ipv6(table, &outbound, 130U, &flow) == SN_FLOW_CREATED);
+    assert(sn_flow_table_count(table) == 1U);
+}
+
+static void test_ipv6_icmpv6_and_ndp_decode_history(void)
+{
+    struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
+    struct sn_ipv6_packet_view packet = {0};
+    uint8_t echo[8] = {128U, 0U, 0U, 0U, 0x12U, 0x34U, 0U, 7U};
+    uint8_t ndp[24] = {135U, 0U, 0U, 0U};
+    const struct sn_flow *flow = NULL;
+
+    packet.ipv6_packet = echo;
+    packet.ipv6_packet_length = sizeof(echo);
+    packet.next_header = 58U;
+    packet.payload = echo;
+    packet.payload_length = sizeof(echo);
+    packet.source_ipv6[0] = 0x20U;
+    packet.source_ipv6[15] = 1U;
+    packet.destination_ipv6[0] = 0x20U;
+    packet.destination_ipv6[15] = 2U;
+
+    sn_flow_table_init(table, UINT64_MAX);
+    assert(sn_flow_table_update_ipv6(table, &packet, 10U, &flow) == SN_FLOW_CREATED);
+    assert(flow != NULL);
+    assert(strstr(sn_flow_decode_history_at(flow, 0U)->text,
+                  "ICMPv6 Echo Request") != NULL);
+
+    packet.payload = ndp;
+    packet.payload_length = sizeof(ndp);
+    packet.ipv6_packet = ndp;
+    packet.ipv6_packet_length = sizeof(ndp);
+    assert(sn_flow_table_update_ipv6(table, &packet, 20U, &flow) == SN_FLOW_UPDATED);
+    assert(strstr(sn_flow_decode_history_at(flow, 1U)->text,
+                  "NDP Neighbor Solicitation") != NULL);
+}
+
+static void test_ipv6_dhcp6_decode_history(void)
+{
+    struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
+    struct sn_ipv6_packet_view packet = {0};
+    uint8_t dhcp6[12] = {1U, 0x12U, 0x34U, 0x56U,
+                         0U, 8U, 0U, 4U, 1U, 2U, 3U, 4U};
+    const struct sn_flow *flow = NULL;
+
+    sn_flow_table_init(table, UINT64_MAX);
+    packet.next_header = 17U;
+    packet.source_port = 546U;
+    packet.destination_port = 547U;
+    packet.ipv6_packet = dhcp6;
+    packet.ipv6_packet_length = sizeof(dhcp6);
+    packet.payload = dhcp6;
+    packet.payload_length = sizeof(dhcp6);
+    packet.source_ipv6[0] = 0x20U;
+    packet.source_ipv6[15] = 1U;
+    packet.destination_ipv6[0] = 0x20U;
+    packet.destination_ipv6[15] = 2U;
+
+    assert(sn_flow_table_update_ipv6(table, &packet, 10U, &flow) == SN_FLOW_CREATED);
+    assert(flow != NULL);
+    assert(strstr(sn_flow_decode_history_at(flow, 0U)->text,
+                  "DHCPv6 SOLICIT xid=0x123456 options=1") != NULL);
+}
+
+static void test_ipv6_ospfv3_decode_history(void)
+{
+    struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
+    struct sn_ipv6_packet_view packet = {0};
+    uint8_t ospfv3[16] = {3U, 1U, 0U, 16U, 0xc0U, 0U, 0x02U, 0x01U,
+                          0U, 0U, 0U, 0U, 0x01U, 0U, 0x12U, 0x34U};
+    const struct sn_flow *flow = NULL;
+
+    sn_flow_table_init(table, UINT64_MAX);
+    packet.next_header = 89U;
+    packet.ipv6_packet = ospfv3;
+    packet.ipv6_packet_length = sizeof(ospfv3);
+    packet.payload = ospfv3;
+    packet.payload_length = sizeof(ospfv3);
+    packet.source_ipv6[0] = 0x20U;
+    packet.source_ipv6[15] = 1U;
+    packet.destination_ipv6[0] = 0x20U;
+    packet.destination_ipv6[15] = 2U;
+
+    assert(sn_flow_table_update_ipv6(table, &packet, 10U, &flow) == SN_FLOW_CREATED);
+    assert(flow != NULL);
+    assert(strstr(sn_flow_decode_history_at(flow, 0U)->text,
+                  "OSPFv3 Hello length=16") != NULL);
+}
+
+static void test_ipv6_ripng_decode_history(void)
+{
+    struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
+    struct sn_ipv6_packet_view packet = {0};
+    uint8_t ripng[24] = {2U, 1U, 0U, 0U};
+    const struct sn_flow *flow = NULL;
+
+    ripng[22] = 64U;
+    ripng[22] = 1U;
+    ripng[23] = 1U;
+    sn_flow_table_init(table, UINT64_MAX);
+    packet.next_header = 17U;
+    packet.source_port = 521U;
+    packet.destination_port = 521U;
+    packet.ipv6_packet = ripng;
+    packet.ipv6_packet_length = sizeof(ripng);
+    packet.payload = ripng;
+    packet.payload_length = sizeof(ripng);
+    packet.source_ipv6[0] = 0x20U;
+    packet.source_ipv6[15] = 1U;
+    packet.destination_ipv6[0] = 0x20U;
+    packet.destination_ipv6[15] = 2U;
+
+    assert(sn_flow_table_update_ipv6(table, &packet, 10U, &flow) == SN_FLOW_CREATED);
+    assert(flow != NULL);
+    assert(strstr(sn_flow_decode_history_at(flow, 0U)->text,
+                  "RIPng Response version=1 entries=1") != NULL);
+}
+
 static void test_nemesiis_detection_is_config_gated(void)
 {
     static const char request[] =
@@ -535,6 +697,11 @@ int main(void)
     test_protocol_decode_history_is_bounded_metadata();
     test_dns_queries_share_a_long_lived_session();
     test_local_icmp_echoes_share_one_session();
+    test_ipv6_flows_share_reverse_pairs_and_expire();
+    test_ipv6_icmpv6_and_ndp_decode_history();
+    test_ipv6_dhcp6_decode_history();
+    test_ipv6_ospfv3_decode_history();
+    test_ipv6_ripng_decode_history();
     test_nemesiis_detection_is_config_gated();
     puts("flow tests passed");
     return 0;
