@@ -34,7 +34,16 @@ size_t sn_ui_window_start(size_t item_count,
 static int compare_endpoint(const struct sn_flow_endpoint *left,
                             const struct sn_flow_endpoint *right)
 {
-    int address_order = memcmp(left->ipv4, right->ipv4, sizeof(left->ipv4));
+    int address_order;
+
+    if (left->address_family != right->address_family) {
+        return left->address_family < right->address_family ? -1 : 1;
+    }
+    if (left->address_family == SN_ADDRESS_FAMILY_IPV6) {
+        address_order = memcmp(left->ipv6, right->ipv6, sizeof(left->ipv6));
+    } else {
+        address_order = memcmp(left->ipv4, right->ipv4, sizeof(left->ipv4));
+    }
 
     if (address_order != 0) {
         return address_order;

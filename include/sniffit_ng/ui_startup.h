@@ -9,6 +9,7 @@ struct sn_ui_startup_options {
     bool wait_for_space;
     bool payload_inspection;
     bool telnet_hex;
+    bool all_packet_hex;
     bool mdns_hex;
     bool tainted_extensions;
     bool payload_logging;

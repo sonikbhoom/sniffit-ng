@@ -26,6 +26,8 @@ cmake --build build/sanitizers --parallel 2
 ctest --test-dir build/sanitizers --output-on-failure
 ```
 
+For curses PTY tests, ncurses usually writes only cells that changed. After clearing a captured-output buffer, do not wait for unchanged labels or rows to be resent; assert on the changed text, or explicitly request a full redraw through a UI-supported input before checking the whole screen. When a test injects traffic through a poll callback, synchronize on an acknowledgment from that callback before sending UI input or asserting rendered state; do not rely on timing delays.
+
 The optional packet-parser fuzzer requires Clang with libFuzzer:
 
 ```sh

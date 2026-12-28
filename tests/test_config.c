@@ -87,6 +87,7 @@ static void test_payload_inspection_defaults_off(void)
     assert(!config.decode_acknowledged);
     assert(!config.external_plugins_acknowledged);
     assert(!config.full_decode);
+    assert(!config.all_full_decode);
     assert(!config.mdns_full_decode);
     assert(!config.resolve_external_addr);
     assert(!config.show_raw_flows);
@@ -110,6 +111,7 @@ static void test_full_decode_requires_specific_ack(void)
     static const char *const sensitive_settings[] = {
         "inspect_payloads = true\n",
         "full_decode = true\n",
+        "all_full_decode = true\n",
         "mdns_full_decode = true\n",
         "scan_full_decode = true\n",
         "enable_cve_2026_142748_detection = true\n",
@@ -151,6 +153,37 @@ static void test_full_decode_requires_specific_ack(void)
     write_config_file(path, "cve_detection_log = /tmp/nemesiis-alerts.jsonl\n");
     assert(sn_config_load_file(path, &config, error, sizeof(error)));
     assert(strcmp(config.cve_detection_log_path, "/tmp/nemesiis-alerts.jsonl") == 0);
+    assert(unlink(path) == 0);
+}
+
+static void test_all_full_decode_configuration(void)
+{
+    char path[80];
+    char error[256] = {0};
+    struct sn_app_config config;
+
+    write_config_file(path, "all_full_decode = true\n" SN_CONFIG_DECODE_ACK_COMMENT "\n");
+    assert(sn_config_load_file(path, &config, error, sizeof(error)));
+    assert(config.all_full_decode && config.decode_acknowledged);
+    assert(unlink(path) == 0);
+
+    write_config_file(path, SN_CONFIG_DECODE_ACK_COMMENT "\n");
+    assert(sn_config_load_file(path, &config, error, sizeof(error)));
+    assert(config.decode_acknowledged && !config.all_full_decode);
+    assert(unlink(path) == 0);
+
+    write_config_file(path, "all_full_decode = false\n");
+    assert(sn_config_load_file(path, &config, error, sizeof(error)));
+    assert(!config.all_full_decode && !config.decode_acknowledged);
+    assert(unlink(path) == 0);
+
+    write_config_file(path, "all_full_decode = maybe\n");
+    assert(!sn_config_load_file(path, &config, error, sizeof(error)));
+    assert(strstr(error, "all_full_decode") != NULL);
+    assert(unlink(path) == 0);
+
+    write_config_file(path, "all_full_decode = false\nall_full_decode = false\n");
+    assert(!sn_config_load_file(path, &config, error, sizeof(error)));
     assert(unlink(path) == 0);
 }
 
@@ -409,6 +442,7 @@ int main(void)
     test_payload_inspection_requires_recorded_ack();
     test_payload_inspection_defaults_off();
     test_full_decode_requires_specific_ack();
+    test_all_full_decode_configuration();
     test_ui_priority_ports_parse_tcp_and_udp();
     test_ui_priority_ports_reject_invalid_entries();
     test_external_address_lookup_is_opt_in();

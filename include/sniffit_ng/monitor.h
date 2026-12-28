@@ -3,6 +3,7 @@
 
 #include "sniffit_ng/capture.h"
 #include "sniffit_ng/flow.h"
+#include "sniffit_ng/ipv6_reassembly.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -46,6 +47,7 @@ struct sn_ssh_header_record {
 struct sn_monitor_stats {
     uint64_t captured_packets;
     uint64_t ipv4_packets;
+    uint64_t ipv6_packets;
     uint64_t tcp_packets;
     uint64_t udp_packets;
     uint64_t icmp_packets;
@@ -100,6 +102,7 @@ struct sn_monitor_event {
 
 struct sn_monitor {
     struct sn_flow_table flows;
+    struct sn_ipv6_reassembly_table ipv6_reassembly;
     struct sn_monitor_stats stats;
     struct sn_monitor_event events[SN_MONITOR_EVENT_CAPACITY];
     size_t event_head;
@@ -111,6 +114,7 @@ struct sn_monitor {
     bool full_decode_enabled;
     bool mdns_full_decode_enabled;
     bool scan_full_decode_enabled;
+    bool all_full_decode_enabled;
     struct sn_ssh_header_record ssh_header_records[
         SN_MONITOR_SSH_HEADER_HISTORY_CAPACITY];
     size_t ssh_header_next;
@@ -124,6 +128,7 @@ void sn_monitor_init(struct sn_monitor *monitor, uint64_t idle_timeout_ns);
 bool sn_monitor_set_full_decode(struct sn_monitor *monitor, bool enabled);
 bool sn_monitor_set_hex_views(struct sn_monitor *monitor, bool telnet, bool mdns);
 bool sn_monitor_set_scan_hex_view(struct sn_monitor *monitor, bool enabled);
+bool sn_monitor_set_all_full_decode(struct sn_monitor *monitor, bool enabled);
 void sn_monitor_set_scan_decode(struct sn_monitor *monitor, bool enabled);
 bool sn_monitor_flow_has_hex_view(const struct sn_monitor *monitor, const struct sn_flow *flow);
 

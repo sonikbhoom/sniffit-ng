@@ -1369,12 +1369,105 @@ static void test_arp_decoder(void)
     assert(sn_arp_parse_link(frame, 50U, SN_PACKET_LINK_ETHERNET, &packet) == SN_PACKET_MALFORMED);
 }
 
+static void test_icmpv6_and_ndp_summaries(void)
+{
+    uint8_t echo[8] = {128U, 0U, 0U, 0U, 0x12U, 0x34U, 0U, 7U};
+    uint8_t ndp[24] = {135U, 0U, 0U, 0U};
+    char output[SN_PACKET_DECODE_TEXT_CAPACITY];
+
+    assert(sn_decode_icmpv6(echo, sizeof(echo), output, sizeof(output)));
+    assert(strstr(output, "ICMPv6 Echo Request") != NULL);
+    assert(strstr(output, "type=128 code=0") != NULL);
+
+    assert(sn_decode_ndp(ndp, sizeof(ndp), output, sizeof(output)));
+    assert(strstr(output, "NDP Neighbor Solicitation") != NULL);
+    ndp[0] = 136U;
+    assert(sn_decode_ndp(ndp, sizeof(ndp), output, sizeof(output)));
+    assert(strstr(output, "NDP Neighbor Advertisement") != NULL);
+
+    echo[0] = 137U;
+    assert(sn_decode_icmpv6(echo, sizeof(echo), output, sizeof(output)));
+    assert(strstr(output, "Redirect") != NULL);
+    assert(!sn_decode_icmpv6(echo, 3U, output, sizeof(output)));
+    assert(!sn_decode_ndp(ndp, 3U, output, sizeof(output)));
+}
+
+static void test_dhcp6_decoder(void)
+{
+    uint8_t solicit[12] = {1U, 0x12U, 0x34U, 0x56U,
+                           0U, 8U, 0U, 4U, 1U, 2U, 3U, 4U};
+    uint8_t relay[38] = {12U, 2U};
+    char output[256];
+
+    assert(sn_decode_dhcp6(solicit, sizeof(solicit), output, sizeof(output)));
+    assert(strstr(output, "DHCPv6 SOLICIT xid=0x123456 options=1") != NULL);
+
+    memset(relay, 0, sizeof(relay));
+    relay[0] = 12U;
+    relay[1] = 3U;
+    relay[34] = 0U;
+    relay[35] = 9U;
+    relay[36] = 0U;
+    relay[37] = 0U;
+    assert(sn_decode_dhcp6(relay, sizeof(relay), output, sizeof(output)));
+    assert(strstr(output, "DHCPv6 RELAY-FORW hop=3") != NULL);
+    assert(strstr(output, "relay-options=1") != NULL);
+
+    relay[36] = 0U;
+    relay[37] = 1U;
+    assert(!sn_decode_dhcp6(relay, sizeof(relay), output, sizeof(output)));
+
+    assert(!sn_decode_dhcp6(solicit, 3U, output, sizeof(output)));
+    assert(!sn_decode_dhcp6(relay, 33U, output, sizeof(output)));
+}
+
+static void test_ospf3_decoder(void)
+{
+    uint8_t ospfv3[16] = {3U, 1U, 0U, 16U, 0xc0U, 0U, 0x02U, 0x01U,
+                          0U, 0U, 0U, 0U, 0x01U, 0U, 0x12U, 0x34U};
+    char output[256];
+
+    assert(sn_decode_ospf3(ospfv3, sizeof(ospfv3), output, sizeof(output)));
+    assert(strstr(output, "OSPFv3 Hello length=16") != NULL);
+    assert(strstr(output, "router=0xc0000201 area=0x00000000") != NULL);
+    assert(strstr(output, "instance=1 checksum=0x1234") != NULL);
+
+    ospfv3[1] = 6U;
+    assert(!sn_decode_ospf3(ospfv3, sizeof(ospfv3), output, sizeof(output)));
+    ospfv3[1] = 1U;
+    ospfv3[2] = 0U;
+    ospfv3[3] = 15U;
+    assert(!sn_decode_ospf3(ospfv3, sizeof(ospfv3), output, sizeof(output)));
+    assert(!sn_decode_ospf3(ospfv3, 15U, output, sizeof(output)));
+}
+
+static void test_ripng_decoder(void)
+{
+    uint8_t ripng[24] = {2U, 1U, 0U, 0U};
+    char output[256];
+
+    ripng[4] = 0x20U;
+    ripng[21] = 64U;
+    ripng[22] = 1U;
+    ripng[23] = 1U;
+    assert(sn_decode_ripng(ripng, sizeof(ripng), output, sizeof(output)));
+    assert(strstr(output, "RIPng Response version=1 entries=1") != NULL);
+
+    ripng[0] = 0U;
+    assert(!sn_decode_ripng(ripng, sizeof(ripng), output, sizeof(output)));
+    ripng[0] = 2U;
+    ripng[1] = 2U;
+    assert(!sn_decode_ripng(ripng, sizeof(ripng), output, sizeof(output)));
+    ripng[1] = 1U;
+    ripng[22] = 129U;
+    assert(!sn_decode_ripng(ripng, sizeof(ripng), output, sizeof(output)));
+    assert(!sn_decode_ripng(ripng, 23U, output, sizeof(output)));
+}
+
 static void test_protocol_placeholders_are_inert(void)
 {
     typedef bool (*placeholder_decoder)(const uint8_t *, size_t, char *, size_t);
     static const placeholder_decoder decoders[] = {
-        sn_decode_icmpv6, sn_decode_ndp,
-        sn_decode_dhcp6, sn_decode_ospf3, sn_decode_ripng,
         sn_decode_lldp, sn_decode_cdp, sn_decode_stp, sn_decode_rstp,
         sn_decode_lacp, sn_decode_isis,
         sn_decode_rip, sn_decode_hsrp, sn_decode_glbp, sn_decode_mpls,
@@ -1445,6 +1538,10 @@ int main(void)
     test_igmp_vrrp_and_icmp();
     test_invalid_decoder_arguments();
     test_arp_decoder();
+    test_icmpv6_and_ndp_summaries();
+    test_dhcp6_decoder();
+    test_ospf3_decoder();
+    test_ripng_decoder();
     test_protocol_placeholders_are_inert();
     puts("protocol decoder tests passed");
     return 0;

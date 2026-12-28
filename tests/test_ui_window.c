@@ -38,7 +38,8 @@ static void test_flow_order_is_deterministic(void)
     struct sn_flow second = {0};
     struct sn_flow third = {0};
     struct sn_flow fourth = {0};
-    const struct sn_flow *flows[4];
+    struct sn_flow fifth = {0};
+    const struct sn_flow *flows[5];
 
     first.protocol = 6U;
     first.endpoints[0].ipv4[0] = 10U;
@@ -52,17 +53,24 @@ static void test_flow_order_is_deterministic(void)
     third.protocol = 17U;
     fourth = first;
     fourth.endpoints[0].port = 81U;
+    fifth = first;
+    fifth.endpoints[0].address_family = SN_ADDRESS_FAMILY_IPV6;
+    fifth.endpoints[1].address_family = SN_ADDRESS_FAMILY_IPV6;
+    fifth.endpoints[0].ipv6[0] = 0x20U;
+    fifth.endpoints[1].ipv6[0] = 0x20U;
 
     flows[0] = &third;
     flows[1] = &second;
     flows[2] = &fourth;
-    flows[3] = &first;
-    sn_ui_sort_flows(flows, 4U);
+    flows[3] = &fifth;
+    flows[4] = &first;
+    sn_ui_sort_flows(flows, 5U);
 
     assert(flows[0] == &first);
     assert(flows[1] == &fourth);
     assert(flows[2] == &second);
-    assert(flows[3] == &third);
+    assert(flows[3] == &fifth);
+    assert(flows[4] == &third);
 }
 
 static void test_service_hints_are_protocol_specific(void)

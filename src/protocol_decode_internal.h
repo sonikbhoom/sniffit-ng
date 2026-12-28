@@ -8,6 +8,7 @@
 
 bool sn_decode_bgp(const uint8_t *bytes, size_t length, char *output, size_t output_capacity);
 bool sn_decode_ospf2(const uint8_t *bytes, size_t length, char *output, size_t output_capacity);
+bool sn_decode_ospf3(const uint8_t *bytes, size_t length, char *output, size_t output_capacity);
 bool sn_decode_gre(const uint8_t *bytes, size_t length, char *output, size_t output_capacity);
 
 static inline bool sn_decode_result_fits(int formatted_length, size_t output_capacity)
@@ -96,5 +97,21 @@ bool sn_decode_dhcp4(const uint8_t *bytes,
                      size_t length,
                      char *output,
                      size_t output_capacity);
+bool sn_decode_dhcp6(const uint8_t *bytes,
+                     size_t length,
+                     char *output,
+                     size_t output_capacity);
+bool sn_decode_icmpv6(const uint8_t *bytes,
+                      size_t length,
+                      char *output,
+                      size_t output_capacity);
+bool sn_decode_ripng(const uint8_t *bytes,
+                     size_t length,
+                     char *output,
+                     size_t output_capacity);
+bool sn_decode_ndp(const uint8_t *bytes,
+                   size_t length,
+                   char *output,
+                   size_t output_capacity);
 
 #endif

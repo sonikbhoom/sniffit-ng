@@ -348,6 +348,7 @@ static void test_startup_screen(const char *terminal, unsigned short columns,
             .delay_ms = delay_ms,
             .wait_for_space = manual,
             .payload_inspection = true,
+            .all_packet_hex = true,
             .tainted_extensions = true,
             .cve_2026_142748_detection = true,
         };
@@ -375,6 +376,7 @@ static void test_startup_screen(const char *terminal, unsigned short columns,
         (void)fprintf(stderr, "startup output for %s:\n%s\n", terminal, output);
     }
     assert(strstr(output, "Payload inspection") != NULL && strstr(output, "enabled") != NULL);
+    assert(strstr(output, "All packet hex/ASCII") != NULL);
     assert(strstr(output, "Telnet packet hex") != NULL && strstr(output, "disabled") != NULL);
     assert(strstr(output, "may inspect packets") != NULL);
     assert(strstr(output, "CVE-2026-142748 detection") != NULL);
@@ -579,6 +581,195 @@ static void test_frontend_cli_startup(const char *binary, const char *heading, b
     assert(waitpid(child, &status, 0) == child);
     assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     assert(close(master_fd) == 0);
+
+    assert(unlink(config_path) == 0 && unlink(pcap_path) == 0);
+}
+
+static void test_all_full_decode_cli_replay(void)
+{
+    struct winsize size = {.ws_row = 45U, .ws_col = 80U};
+    struct pcap_pkthdr header = {0};
+    uint8_t frame[614U] = {0};
+    uint8_t icmp_frame[50U] = {0};
+    uint8_t *ip = frame + 14U;
+    uint8_t *tcp = ip + 20U;
+    char config_path[4096];
+    char pcap_path[4096];
+    char output[32768] = {0};
+    size_t output_length = 0U;
+    int config_fd;
+    int pcap_fd;
+    int master_fd;
+    int status;
+    FILE *config_file;
+    pcap_t *dead_capture;
+    pcap_dumper_t *dumper;
+    pid_t child;
+
+    assert(sn_test_temp_template(config_path, sizeof(config_path), "sn-all-decode-config"));
+    assert(sn_test_temp_template(pcap_path, sizeof(pcap_path), "sn-all-decode-pcap"));
+    config_fd = mkstemp(config_path);
+    assert(config_fd >= 0);
+    config_file = fdopen(config_fd, "w");
+    assert(config_file != NULL);
+    assert(fputs("startup_delay_ms = 0\nhide_protocol =\nall_full_decode = true\n"
+                 SN_CONFIG_DECODE_ACK_COMMENT "\n", config_file) >= 0);
+    assert(fclose(config_file) == 0);
+    pcap_fd = mkstemp(pcap_path);
+    assert(pcap_fd >= 0 && close(pcap_fd) == 0);
+    dead_capture = pcap_open_dead(DLT_EN10MB, 1024);
+    assert(dead_capture != NULL);
+    dumper = pcap_dump_open(dead_capture, pcap_path);
+    assert(dumper != NULL);
+    write_be16(frame + 12U, 0x0800U);
+    ip[0] = 0x45U;
+    write_be16(ip + 2U, 600U);
+    ip[8] = 64U;
+    ip[9] = 6U;
+    ip[12] = 192U;
+    ip[14] = 2U;
+    ip[15] = 1U;
+    ip[16] = 192U;
+    ip[18] = 2U;
+    ip[19] = 2U;
+    write_be16(tcp, 40000U);
+    write_be16(tcp + 2U, 80U);
+    tcp[12] = 0x50U;
+    tcp[13] = 0x18U;
+    memset(frame + 54U, 'x', sizeof(frame) - 54U);
+    memcpy(frame + 54U, "GET / HTTP/1.0\r\n", 16U);
+    memcpy(frame + 80U, "ABC", 3U);
+    frame[83] = 0x1bU;
+    frame[84] = 0x7fU;
+    frame[85] = 0x80U;
+    frame[86] = 'Z';
+    frame[87] = '9';
+    memcpy(frame + 320U, "MIDPOINT", 8U);
+    memcpy(frame + 608U, "ENDXYZ", 6U);
+    header.ts.tv_sec = 1700000000;
+    header.caplen = header.len = sizeof(frame);
+    pcap_dump((u_char *)dumper, &header, frame);
+    write_be16(ip + 2U, 50U);
+    write_be16(tcp + 2U, 443U);
+    frame[54] = 0x17U;
+    frame[55] = 0x03U;
+    memcpy(frame + 56U, "CIP", 3U);
+    frame[59] = 0x1bU;
+    frame[60] = 0x7fU;
+    frame[61] = 0x80U;
+    frame[62] = 'E';
+    frame[63] = 'R';
+    header.ts.tv_sec = 1700000001;
+    header.caplen = header.len = 64U;
+    pcap_dump((u_char *)dumper, &header, frame);
+    write_be16(icmp_frame + 12U, 0x0800U);
+    icmp_frame[14] = 0x45U;
+    write_be16(icmp_frame + 16U, 36U);
+    icmp_frame[22] = 64U;
+    icmp_frame[23] = 1U;
+    icmp_frame[26] = 192U;
+    icmp_frame[29] = 3U;
+    icmp_frame[30] = 192U;
+    icmp_frame[33] = 4U;
+    icmp_frame[34] = 8U;
+    memcpy(icmp_frame + 42U, "PINGTEST", 8U);
+    header.ts.tv_sec = 1700000002;
+    header.caplen = header.len = sizeof(icmp_frame);
+    pcap_dump((u_char *)dumper, &header, icmp_frame);
+    assert(pcap_dump_flush(dumper) == 0);
+    pcap_dump_close(dumper);
+    pcap_close(dead_capture);
+
+    child = forkpty(&master_fd, NULL, NULL, &size);
+    assert(child >= 0);
+    if (child == 0) {
+        (void)setenv("TERM", "xterm-256color", 1);
+        execl(GENERAL_CLI_PATH, GENERAL_CLI_PATH, "--read-pcap", pcap_path,
+              "--config", config_path, (char *)NULL);
+        _exit(127);
+    }
+    assert(read_until(master_fd, output, sizeof(output), &output_length, "q quit", 3000));
+    assert(strstr(output, "sensitive built-in decoding is enabled") != NULL);
+    output[0] = '\0';
+    output_length = 0U;
+    assert(write(master_fd, "\n", 1U) == 1);
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "|ENDXYZ|", 2000));
+    output[0] = '\0';
+    output_length = 0U;
+    assert(write(master_fd, "\x0c", 1U) == 1);
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "ENDXYZ", 2000));
+    assert(strstr(output, "MIDPOINT") == NULL);
+    assert(strstr(output, "A 192.0.2.1:") != NULL);
+    assert(strstr(output, "Services A/B:") != NULL);
+    output[0] = '\0';
+    output_length = 0U;
+    assert(write(master_fd, "\033OH", 3U) == 3);
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "ABC...Z9", 2000));
+    output[0] = '\0';
+    output_length = 0U;
+    assert(write(master_fd, "\033[6~", 4U) == 4);
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "MIDPOINT", 2000));
+    output[0] = '\0';
+    output_length = 0U;
+    assert(write(master_fd, "\033[5~", 4U) == 4);
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "ABC...Z9", 2000));
+    output[0] = '\0';
+    output_length = 0U;
+    assert(write(master_fd, "\033OF", 3U) == 3);
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "ENDXYZ", 2000));
+    output[0] = '\0';
+    output_length = 0U;
+    assert(write(master_fd, "qj\n", 3U) == 3);
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "CIP...ER", 2000));
+    output[0] = '\0';
+    output_length = 0U;
+    assert(write(master_fd, "qj\n", 3U) == 3);
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "PINGTE", 2000));
+    assert(strstr(output, "No payload bytes are retained") == NULL);
+    assert(write(master_fd, "q", 1U) == 1);
+    assert(write(master_fd, "q", 1U) == 1);
+    assert(waitpid(child, &status, 0) == child);
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    assert(close(master_fd) == 0);
+
+    config_file = fopen(config_path, "w");
+    assert(config_file != NULL);
+    assert(fputs("startup_delay_ms = 0\nhide_protocol =\nall_full_decode = false\n"
+                 SN_CONFIG_DECODE_ACK_COMMENT "\n", config_file) >= 0);
+    assert(fclose(config_file) == 0);
+    output[0] = '\0';
+    output_length = 0U;
+    child = forkpty(&master_fd, NULL, NULL, &size);
+    assert(child >= 0);
+    if (child == 0) {
+        (void)setenv("TERM", "xterm-256color", 1);
+        execl(GENERAL_CLI_PATH, GENERAL_CLI_PATH, "--read-pcap", pcap_path,
+              "--config", config_path, (char *)NULL);
+        _exit(127);
+    }
+    assert(read_until(master_fd, output, sizeof(output), &output_length, "q quit", 3000));
+    assert(strstr(output, "sensitive built-in decoding is enabled") == NULL);
+    output[0] = '\0';
+    output_length = 0U;
+    assert(write(master_fd, "\n", 1U) == 1);
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "HTTP request method=GET", 2000));
+    assert(!read_until(master_fd, output, sizeof(output), &output_length,
+                       "FULL DECODE #", 100));
+    assert(strstr(output, "ABC...Z9") == NULL);
+    assert(write(master_fd, "q", 1U) == 1);
+    assert(write(master_fd, "q", 1U) == 1);
+    assert(waitpid(child, &status, 0) == child);
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    assert(close(master_fd) == 0);
     assert(unlink(config_path) == 0 && unlink(pcap_path) == 0);
 }
 
@@ -715,6 +906,7 @@ int main(void)
     test_frontend_cli_startup(LAN_CLI_PATH, "sniffit-lan startup", false);
     test_frontend_cli_startup(ROUTING_CLI_PATH, "sniffit-routing startup", false);
     test_frontend_cli_startup(DNS_CLI_PATH, "sniffit-dns startup", true);
+    test_all_full_decode_cli_replay();
     test_scancap_cli_replay();
 
     terminal_size.ws_row = 45U;

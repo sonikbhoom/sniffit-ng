@@ -190,6 +190,7 @@ bool sn_config_validate_inspection_options(
         return false;
     }
     if ((config->inspect_payloads || config->full_decode ||
+        config->all_full_decode ||
          config->mdns_full_decode || config->scan_full_decode ||
          config->cve_2026_142748_detection) && !config->decode_acknowledged) {
         set_error(error_buffer, error_buffer_size,
@@ -230,6 +231,7 @@ bool sn_config_load_file(const char *path,
     bool startup_delay_seen = false;
     bool startup_wait_seen = false;
     bool full_decode_setting_seen = false;
+    bool all_full_decode_setting_seen = false;
     bool mdns_full_decode_setting_seen = false;
     bool scan_full_decode_setting_seen = false;
     bool cve_detection_setting_seen = false;
@@ -338,6 +340,18 @@ bool sn_config_load_file(const char *path,
                     fclose(stream);
                     set_error(error_buffer, error_buffer_size,
                               "full_decode must be true or false", line_number);
+                    return false;
+                }
+            } else if (strcmp(key, "all_full_decode") == 0 && !all_full_decode_setting_seen) {
+                all_full_decode_setting_seen = true;
+                if (strcmp(value, "true") == 0) {
+                    config->all_full_decode = true;
+                } else if (strcmp(value, "false") == 0) {
+                    config->all_full_decode = false;
+                } else {
+                    fclose(stream);
+                    set_error(error_buffer, error_buffer_size,
+                              "all_full_decode must be true or false", line_number);
                     return false;
                 }
             } else if (strcmp(key, "mdns_full_decode") == 0 && !mdns_full_decode_setting_seen) {

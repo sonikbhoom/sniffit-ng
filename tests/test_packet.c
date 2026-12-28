@@ -15,6 +15,14 @@ static void write_be16(uint8_t *bytes, uint16_t value)
     bytes[1] = (uint8_t)(value & 0xffU);
 }
 
+static void write_be32(uint8_t *bytes, uint32_t value)
+{
+    bytes[0] = (uint8_t)(value >> 24);
+    bytes[1] = (uint8_t)(value >> 16);
+    bytes[2] = (uint8_t)(value >> 8);
+    bytes[3] = (uint8_t)value;
+}
+
 static uint16_t ipv4_checksum(const uint8_t *header, size_t header_length)
 {
     uint32_t sum = 0;
@@ -270,46 +278,222 @@ static void test_unsupported_and_invalid_arguments(void)
 
 static void test_ipv6_base_header(void)
 {
-    uint8_t packet[48U] = {0};
+    uint8_t packet[64U] = {0};
     struct sn_ipv6_packet_view view;
 
     packet[0] = 0x6aU;
     packet[1] = 0xb1U;
     packet[2] = 0x23U;
     packet[3] = 0x45U;
-    write_be16(packet + 4U, 4U);
+    write_be16(packet + 4U, 12U);
     packet[6] = 17U;
     packet[7] = 64U;
     packet[8] = 0x20U;
     packet[23] = 1U;
     packet[24] = 0xffU;
     packet[39] = 2U;
-    memcpy(packet + 40U, "test", 4U);
+    write_be16(packet + 40U, 53000U);
+    write_be16(packet + 42U, 53U);
+    write_be16(packet + 44U, 12U);
+    memcpy(packet + 48U, "DNS", 3U);
 
     assert(sn_packet_parse_ipv6(packet, sizeof(packet), &view) == SN_PACKET_OK);
     assert(view.source_ipv6[0] == 0x20U && view.source_ipv6[15] == 1U);
     assert(view.destination_ipv6[0] == 0xffU && view.destination_ipv6[15] == 2U);
     assert(view.traffic_class == 0xabU && view.flow_label == 0x12345U);
     assert(view.next_header == 17U && view.hop_limit == 64U);
-    assert(view.ipv6_packet == packet && view.ipv6_packet_length == 44U);
-    assert(view.payload == packet + 40U && view.payload_length == 4U);
-    assert(memcmp(view.payload, "test", 4U) == 0);
+    assert(view.source_port == 53000U && view.destination_port == 53U);
+    assert(view.transport_header_present);
+    assert(view.ipv6_packet == packet && view.ipv6_packet_length == 52U);
+    assert(view.payload == packet + 48U && view.payload_length == 4U);
+    assert(memcmp(view.payload, "DNS", 3U) == 0);
 
+    packet[6] = 6U;
+    write_be16(packet + 4U, 20U);
+    write_be16(packet + 40U, 40000U);
+    write_be16(packet + 42U, 443U);
+    packet[52] = 0x50U;
+    assert(sn_packet_parse_ipv6(packet, sizeof(packet), &view) == SN_PACKET_OK);
+    assert(view.source_port == 40000U && view.destination_port == 443U);
+    assert(view.transport_header_present && view.payload_length == 0U);
+
+    packet[6] = 17U;
+    write_be16(packet + 4U, 12U);
     assert(sn_packet_parse_ipv6(packet, 39U, &view) == SN_PACKET_TRUNCATED);
     assert(view.ipv6_packet == NULL && view.payload == NULL);
-    assert(sn_packet_parse_ipv6(packet, 43U, &view) == SN_PACKET_TRUNCATED);
+    assert(sn_packet_parse_ipv6(packet, 51U, &view) == SN_PACKET_TRUNCATED);
     assert(view.ipv6_packet == NULL && view.payload == NULL);
     packet[0] = 0x40U;
     assert(sn_packet_parse_ipv6(packet, sizeof(packet), &view) == SN_PACKET_MALFORMED);
     packet[0] = 0x60U;
     write_be16(packet + 4U, 0U);
     packet[6] = 0U;
-    assert(sn_packet_parse_ipv6(packet, sizeof(packet), &view) == SN_PACKET_UNSUPPORTED);
+    packet[40] = 59U;
+    packet[41] = 0U;
+    packet[42] = 0xc2U;
+    packet[43] = 4U;
+    write_be32(packet + 44U, 65536U);
+    assert(sn_packet_parse_ipv6(packet, 48U, &view) == SN_PACKET_UNSUPPORTED);
+    assert(view.jumbogram && view.jumbo_payload_length == 65536U);
+
+    packet[43] = 3U;
+    assert(sn_packet_parse_ipv6(packet, 48U, &view) == SN_PACKET_MALFORMED);
+    packet[43] = 4U;
+    write_be32(packet + 44U, 65535U);
+    assert(sn_packet_parse_ipv6(packet, 48U, &view) == SN_PACKET_MALFORMED);
+
+    memset(packet + 40U, 0, 24U);
+    packet[6] = 0U;
+    assert(sn_packet_parse_ipv6(packet, 48U, &view) == SN_PACKET_MALFORMED);
+
+    write_be16(packet + 4U, 0U);
+    memset(packet + 40U, 0, 24U);
     packet[6] = 59U;
     assert(sn_packet_parse_ipv6(packet, 40U, &view) == SN_PACKET_OK);
     assert(view.payload_length == 0U && view.ipv6_packet_length == 40U);
     assert(sn_packet_parse_ipv6(NULL, 0U, &view) == SN_PACKET_MALFORMED);
     assert(sn_packet_parse_ipv6(packet, sizeof(packet), NULL) == SN_PACKET_MALFORMED);
+}
+
+static void test_ipv6_extension_headers(void)
+{
+    uint8_t packet[80U] = {0};
+    struct sn_ipv6_packet_view view;
+
+    packet[0] = 0x60U;
+    write_be16(packet + 4U, 16U);
+    packet[6] = 0U;
+    packet[7] = 64U;
+
+    packet[40] = 17U;
+    packet[41] = 0U;
+    write_be16(packet + 48U, 53000U);
+    write_be16(packet + 50U, 53U);
+    write_be16(packet + 52U, 8U);
+
+    assert(sn_packet_parse_ipv6(packet, 56U, &view) == SN_PACKET_OK);
+    assert(view.base_next_header == 0U);
+    assert(view.next_header == 17U);
+    assert(view.extension_header_count == 1U);
+    assert(!view.fragmented);
+    assert(view.source_port == 53000U && view.destination_port == 53U);
+    assert(view.transport == packet + 48U);
+    assert(view.payload == packet + 56U && view.payload_length == 0U);
+
+    write_be16(packet + 4U, 16U);
+    packet[40] = 17U;
+    packet[41] = 1U;
+    assert(sn_packet_parse_ipv6(packet, sizeof(packet), &view) == SN_PACKET_MALFORMED);
+
+    packet[40] = 17U;
+    packet[41] = 0U;
+    write_be16(packet + 42U, 0x0001U);
+    write_be32(packet + 44U, 1234U);
+    packet[48] = 17U;
+    packet[49] = 0U;
+    write_be16(packet + 50U, 53U);
+    write_be16(packet + 52U, 8U);
+    write_be16(packet + 4U, 17U);
+    assert(sn_packet_parse_ipv6(packet, 56U, &view) == SN_PACKET_TRUNCATED);
+
+    packet[6] = 44U;
+    packet[40] = 17U;
+    packet[41] = 0U;
+    write_be16(packet + 42U, 0x0000U);
+    write_be32(packet + 44U, 1234U);
+    write_be16(packet + 48U, 53000U);
+    write_be16(packet + 50U, 53U);
+    write_be16(packet + 52U, 8U);
+    write_be16(packet + 4U, 16U);
+    assert(sn_packet_parse_ipv6(packet, 56U, &view) == SN_PACKET_OK);
+    assert(view.fragmented && !view.fragment_more);
+    assert(view.fragment_offset == 0U);
+    assert(view.fragment_identification == 1234U);
+    assert(view.next_header == 17U);
+
+    packet[6] = 44U;
+    write_be16(packet + 42U, 0x0008U);
+    assert(sn_packet_parse_ipv6(packet, 56U, &view) == SN_PACKET_OK);
+    assert(view.fragmented && view.fragment_offset == 8U);
+    assert(view.transport == packet + 48U);
+    assert(!view.transport_header_present);
+    memset(packet, 0, sizeof(packet));
+    packet[0] = 0x60U;
+    write_be16(packet + 4U, 20U);
+    packet[6] = 51U;
+    packet[7] = 64U;
+    packet[40] = 17U;
+    packet[41] = 1U;
+    write_be16(packet + 52U, 53000U);
+    write_be16(packet + 54U, 53U);
+    write_be16(packet + 56U, 8U);
+    assert(sn_packet_parse_ipv6(packet, 60U, &view) == SN_PACKET_OK);
+    assert(view.base_next_header == 51U);
+    assert(view.next_header == 17U);
+    assert(view.extension_header_count == 1U);
+    assert(view.transport == packet + 52U);
+    assert(view.source_port == 53000U && view.destination_port == 53U);
+
+    memset(packet, 0, sizeof(packet));
+    packet[0] = 0x60U;
+    write_be16(packet + 4U, 0U);
+    packet[6] = 59U;
+    assert(sn_packet_parse_ipv6(packet, 40U, &view) == SN_PACKET_OK);
+    assert(view.base_next_header == 59U);
+    assert(view.next_header == 59U);
+    assert(view.payload == packet + 40U && view.payload_length == 0U);
+
+    memset(packet, 0, sizeof(packet));
+    packet[0] = 0x60U;
+    write_be16(packet + 4U, 8U);
+    packet[6] = 50U;
+    assert(sn_packet_parse_ipv6(packet, 48U, &view) == SN_PACKET_OK);
+    assert(view.base_next_header == 50U);
+    assert(view.next_header == 50U);
+    assert(view.extension_header_count == 0U);
+    assert(view.transport == packet + 40U && view.transport_length == 8U);
+    assert(!view.transport_header_present);
+
+    memset(packet, 0, sizeof(packet));
+    packet[0] = 0x60U;
+    write_be16(packet + 4U, 8U);
+    packet[6] = 0U;
+    packet[40] = 17U;
+    packet[41] = 1U;
+    assert(sn_packet_parse_ipv6(packet, 48U, &view) == SN_PACKET_MALFORMED);
+}
+
+static void test_ipv6_icmpv6_and_ndp_metadata(void)
+{
+    uint8_t packet[64U] = {0};
+    struct sn_ipv6_packet_view view;
+
+    packet[0] = 0x60U;
+    write_be16(packet + 4U, 24U);
+    packet[6] = 58U;
+    packet[7] = 255U;
+    packet[8] = 0x20U;
+    packet[23] = 1U;
+    packet[24] = 0xffU;
+    packet[39] = 2U;
+    packet[40] = 128U;
+    packet[41] = 0U;
+    write_be16(packet + 44U, 0x1234U);
+    write_be16(packet + 46U, 0x5678U);
+
+    assert(sn_packet_parse_ipv6(packet, sizeof(packet), &view) == SN_PACKET_OK);
+    assert(view.next_header == 58U);
+    assert(view.icmpv6_type == 128U && view.icmpv6_code == 0U);
+    assert(view.icmpv6_identifier == 0x1234U);
+    assert(view.icmpv6_sequence == 0x5678U);
+
+    packet[40] = 135U;
+    packet[41] = 0U;
+    assert(sn_packet_parse_ipv6(packet, sizeof(packet), &view) == SN_PACKET_OK);
+    assert(view.icmpv6_type == 135U && view.payload_length == 20U);
+
+    packet[40] = 136U;
+    assert(sn_packet_parse_ipv6(packet, 43U, &view) == SN_PACKET_TRUNCATED);
 }
 
 static void test_ipv6_link_headers(void)
@@ -377,6 +561,8 @@ int main(void)
     test_linux_cooked_sll_ipv4();
     test_unsupported_and_invalid_arguments();
     test_ipv6_base_header();
+    test_ipv6_extension_headers();
+    test_ipv6_icmpv6_and_ndp_metadata();
     test_ipv6_link_headers();
     puts("packet parser tests passed");
     return 0;

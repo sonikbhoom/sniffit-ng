@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static struct sn_monitor test_monitors[16];
@@ -17,6 +18,14 @@ static void write_be16(uint8_t *bytes, uint16_t value)
 {
     bytes[0] = (uint8_t)(value >> 8);
     bytes[1] = (uint8_t)(value & 0xffU);
+}
+
+static void write_be32(uint8_t *bytes, uint32_t value)
+{
+    bytes[0] = (uint8_t)(value >> 24);
+    bytes[1] = (uint8_t)(value >> 16);
+    bytes[2] = (uint8_t)(value >> 8);
+    bytes[3] = (uint8_t)value;
 }
 
 static void make_tcp_frame(uint8_t *frame,
@@ -103,6 +112,37 @@ static size_t make_unknown_protocol_frame(uint8_t *frame, uint8_t protocol)
     return ETHERNET_LENGTH + IPV4_LENGTH + payload_length;
 }
 
+static size_t make_ipv6_frame(uint8_t *frame, uint8_t next_header)
+{
+    uint8_t *ip = frame + ETHERNET_LENGTH;
+    uint8_t *transport = ip + 40U;
+
+    memset(frame, 0, next_header == 17U ?
+           ETHERNET_LENGTH + 40U + 8U : ETHERNET_LENGTH + 40U + 20U);
+    write_be16(frame + 12U, 0x86ddU);
+    ip[0] = 0x60U;
+    ip[6] = next_header;
+    ip[7] = 64U;
+    ip[8] = 0x20U;
+    ip[23] = 1U;
+    ip[24] = 0x20U;
+    ip[39] = 2U;
+
+    if (next_header == 17U) {
+        write_be16(ip + 4U, 8U);
+        write_be16(transport, 53000U);
+        write_be16(transport + 2U, 53U);
+        write_be16(transport + 4U, 8U);
+        return ETHERNET_LENGTH + 40U + 8U;
+    }
+
+    write_be16(ip + 4U, 20U);
+    write_be16(transport, 40000U);
+    write_be16(transport + 2U, 80U);
+    transport[12] = 0x50U;
+    return ETHERNET_LENGTH + 40U + 20U;
+}
+
 static struct sn_capture_packet capture_packet(uint8_t *frame, size_t length, long seconds)
 {
     struct sn_capture_packet packet = {0};
@@ -113,6 +153,55 @@ static struct sn_capture_packet capture_packet(uint8_t *frame, size_t length, lo
     packet.timestamp.tv_sec = seconds;
     packet.timestamp.tv_usec = 0;
     return packet;
+}
+
+static void test_ipv6_fragment_reassembly_defers_flow(void)
+{
+    struct sn_monitor *monitor = &test_monitors[test_monitor_index++];
+    struct sn_monitor_event event;
+    uint8_t frame[ETHERNET_LENGTH + 40U + 16U] = {0};
+    uint8_t *ip = frame + ETHERNET_LENGTH;
+    struct sn_capture_packet packet;
+
+    sn_monitor_init(monitor, UINT64_MAX);
+    write_be16(frame + 12U, 0x86ddU);
+    ip[0] = 0x60U;
+    ip[6] = 44U;
+    ip[8] = 0x20U;
+    ip[23] = 1U;
+    ip[24] = 0x20U;
+    ip[39] = 2U;
+
+    write_be16(ip + 4U, 16U);
+    ip[40] = 17U;
+    write_be16(ip + 42U, 0x0008U);
+    write_be32(ip + 44U, 1234U);
+    write_be16(ip + 48U, 53000U);
+    write_be16(ip + 50U, 53U);
+    write_be16(ip + 52U, 8U);
+    write_be16(ip + 54U, 0U);
+
+    packet = capture_packet(frame, sizeof(frame), 100L);
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(!sn_monitor_next_event(monitor, &event));
+
+    ip[40] = 17U;
+    write_be16(ip + 42U, 0x0000U);
+    write_be32(ip + 44U, 1234U);
+    write_be16(ip + 48U, 53000U);
+    write_be16(ip + 50U, 53U);
+    write_be16(ip + 52U, 8U);
+    write_be16(ip + 54U, 0U);
+    write_be16(ip + 4U, 16U);
+
+    packet = capture_packet(frame, sizeof(frame), 101L);
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(sn_monitor_next_event(monitor, &event));
+    assert(event.kind == SN_MONITOR_FLOW_CREATED);
+    assert(event.flow.protocol == 17U);
+    assert(!sn_monitor_next_event(monitor, &event));
+
+    sn_monitor_destroy(monitor);
 }
 
 static void test_capture_to_flow_events(void)
@@ -174,6 +263,124 @@ static void test_ssh_raw_history_stores_headers_but_not_payload(void)
     assert(record->stored_length == ETHERNET_LENGTH + IPV4_LENGTH + TCP_LENGTH);
     assert(memcmp(record->bytes, frame, record->stored_length) == 0);
     sn_monitor_destroy(monitor);
+}
+
+static void test_all_full_decode_is_bounded_and_opt_in(void)
+{
+    struct sn_monitor *monitor = &test_monitors[test_monitor_index++];
+    uint8_t frame[FRAME_LENGTH + 4U];
+    uint8_t dns_frame[ETHERNET_LENGTH + IPV4_LENGTH + 8U + 12U] = {0};
+    struct sn_capture_packet packet;
+    const struct sn_full_decode_record *record;
+    size_t frame_length;
+
+    sn_monitor_init(monitor, UINT64_MAX);
+    make_tcp_frame(frame, 1U, 40000U, 2U, 80U);
+    write_be16(frame + ETHERNET_LENGTH + 2U, IPV4_LENGTH + TCP_LENGTH + 4U);
+    memcpy(frame + FRAME_LENGTH, "test", 4U);
+    packet = capture_packet(frame, sizeof(frame), 100L);
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(sn_monitor_full_decode_count(monitor) == 0U);
+
+    assert(sn_monitor_set_all_full_decode(monitor, true));
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(sn_monitor_full_decode_count(monitor) == 1U);
+    record = sn_monitor_full_decode_at(monitor, 0U);
+    assert(record != NULL && record->stored_length == sizeof(frame));
+    assert(memcmp(record->bytes + FRAME_LENGTH, "test", 4U) == 0);
+
+    packet.wire_length = sizeof(frame) + 4U;
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(sn_monitor_full_decode_count(monitor) == 1U);
+    packet.wire_length = sizeof(frame);
+
+    packet.captured_length = sizeof(frame) - 1U;
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_TRUNCATED);
+    assert(sn_monitor_full_decode_count(monitor) == 1U);
+    packet.captured_length = sizeof(frame);
+    frame[ETHERNET_LENGTH + IPV4_LENGTH + 12U] = 0x40U;
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_MALFORMED);
+    assert(sn_monitor_full_decode_count(monitor) == 1U);
+
+    frame[ETHERNET_LENGTH + IPV4_LENGTH + 12U] = 0x50U;
+    write_be16(frame + ETHERNET_LENGTH + 6U, 0x2000U);
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(sn_monitor_full_decode_count(monitor) == 1U);
+
+    frame_length = make_group_protocol_frame(frame, 2U);
+    packet = capture_packet(frame, frame_length, 101L);
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(sn_monitor_full_decode_count(monitor) == 2U);
+    assert(sn_monitor_full_decode_at(monitor, 1U)->protocol == 2U);
+
+    write_be16(dns_frame + 12U, 0x0800U);
+    dns_frame[ETHERNET_LENGTH] = 0x45U;
+    write_be16(dns_frame + ETHERNET_LENGTH + 2U, IPV4_LENGTH + 8U + 12U);
+    dns_frame[ETHERNET_LENGTH + 8U] = 64U;
+    dns_frame[ETHERNET_LENGTH + 9U] = 17U;
+    dns_frame[ETHERNET_LENGTH + 12U] = 192U;
+    dns_frame[ETHERNET_LENGTH + 15U] = 1U;
+    dns_frame[ETHERNET_LENGTH + 16U] = 192U;
+    dns_frame[ETHERNET_LENGTH + 19U] = 2U;
+    write_be16(dns_frame + ETHERNET_LENGTH + IPV4_LENGTH, 53001U);
+    write_be16(dns_frame + ETHERNET_LENGTH + IPV4_LENGTH + 2U, 53U);
+    write_be16(dns_frame + ETHERNET_LENGTH + IPV4_LENGTH + 4U, 20U);
+    packet = capture_packet(dns_frame, sizeof(dns_frame), 102L);
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    write_be16(dns_frame + ETHERNET_LENGTH + IPV4_LENGTH, 53002U);
+    packet.timestamp.tv_sec = 103L;
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(sn_monitor_full_decode_count(monitor) == 4U);
+    assert(sn_flow_table_count(&monitor->flows) == 3U);
+    assert(sn_monitor_full_decode_at(monitor, 2U)->endpoints[0].port == 0U);
+    assert(sn_monitor_full_decode_at(monitor, 3U)->endpoints[0].port == 0U);
+    assert(sn_monitor_full_decode_at(monitor, 2U)->endpoints[1].port == 53U);
+    assert(sn_monitor_full_decode_at(monitor, 3U)->endpoints[1].port == 53U);
+
+    for (size_t index = 0U; index < 10U; ++index) {
+        packet.timestamp.tv_sec = (long)index + 104L;
+        assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    }
+    assert(sn_monitor_full_decode_count(monitor) == SN_MONITOR_FULL_DECODE_HISTORY_CAPACITY);
+    assert(sn_monitor_full_decode_at(monitor, 0U)->sequence == 7U);
+    assert(sn_monitor_full_decode_at(monitor,
+           SN_MONITOR_FULL_DECODE_HISTORY_CAPACITY - 1U)->sequence == 14U);
+
+    assert(sn_monitor_set_hex_views(monitor, true, false));
+    assert(monitor->all_full_decode_enabled && monitor->full_decode_enabled);
+    assert(sn_monitor_full_decode_count(monitor) == 0U);
+    assert(sn_monitor_set_all_full_decode(monitor, false));
+    assert(!monitor->all_full_decode_enabled && monitor->full_decode_enabled);
+    assert(monitor->full_decode_records != NULL);
+    assert(sn_monitor_set_hex_views(monitor, false, false));
+
+    assert(sn_monitor_full_decode_count(monitor) == 0U);
+    assert(monitor->full_decode_records == NULL);
+    sn_monitor_destroy(monitor);
+}
+
+static void test_all_full_decode_caps_large_frames(void)
+{
+    struct sn_monitor *monitor = &test_monitors[test_monitor_index++];
+    size_t frame_length = ETHERNET_LENGTH + UINT16_MAX;
+    uint8_t *frame = calloc(frame_length, 1U);
+    struct sn_capture_packet packet;
+    const struct sn_full_decode_record *record;
+
+    assert(frame != NULL);
+    make_tcp_frame(frame, 1U, 40000U, 2U, 80U);
+    write_be16(frame + ETHERNET_LENGTH + 2U, UINT16_MAX);
+    frame[SN_MONITOR_FULL_DECODE_PACKET_CAPACITY - 1U] = 'Z';
+    packet = capture_packet(frame, frame_length, 100L);
+    sn_monitor_init(monitor, UINT64_MAX);
+    assert(sn_monitor_set_all_full_decode(monitor, true));
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    record = sn_monitor_full_decode_at(monitor, 0U);
+    assert(record != NULL && record->captured_length == frame_length);
+    assert(record->stored_length == SN_MONITOR_FULL_DECODE_PACKET_CAPACITY);
+    assert(record->bytes[SN_MONITOR_FULL_DECODE_PACKET_CAPACITY - 1U] == 'Z');
+    sn_monitor_destroy(monitor);
+    free(frame);
 }
 
 static void test_reject_bad_frames_without_flow_events(void)
@@ -250,6 +457,36 @@ static void test_unknown_protocol_raw_flow_is_opt_in_and_metadata_only(void)
     assert(sn_monitor_next_event(monitor, &event));
     assert(event.flow.decode_history_count == 1U);
     assert(strstr(event.flow.decode_history[0].text, "IPv4 protocol=253") != NULL);
+}
+
+static void test_ipv6_capture_groups_family_aware_flows(void)
+{
+    struct sn_monitor *monitor = &test_monitors[test_monitor_index++];
+    struct sn_monitor_event event;
+    uint8_t frame[62U];
+    struct sn_capture_packet packet;
+
+    sn_monitor_init(monitor, UINT64_MAX);
+    assert(sn_monitor_set_all_full_decode(monitor, true));
+    make_ipv6_frame(frame, 17U);
+    packet = capture_packet(frame, ETHERNET_LENGTH + 40U + 8U, 100L);
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(monitor->stats.ipv6_packets == 1U);
+    assert(monitor->stats.captured_packets == 1U);
+    assert(sn_monitor_next_event(monitor, &event));
+    assert(event.kind == SN_MONITOR_FLOW_CREATED);
+    assert(event.flow.endpoints[0].address_family == SN_ADDRESS_FAMILY_IPV6);
+    assert(event.flow.endpoints[1].address_family == SN_ADDRESS_FAMILY_IPV6);
+    assert(sn_monitor_full_decode_count(monitor) == 1U);
+
+    frame[ETHERNET_LENGTH + 8U] ^= 0x01U;
+    frame[ETHERNET_LENGTH + 24U] ^= 0x01U;
+    packet = capture_packet(frame, ETHERNET_LENGTH + 40U + 8U, 101L);
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(sn_monitor_next_event(monitor, &event));
+    assert(event.kind == SN_MONITOR_FLOW_CREATED);
+
+    sn_monitor_destroy(monitor);
 }
 
 static void test_sll_ntp_reply_reaches_flow_decoder(void)
@@ -383,9 +620,14 @@ int main(void)
 {
     test_capture_to_flow_events();
     test_ssh_raw_history_stores_headers_but_not_payload();
+    test_all_full_decode_is_bounded_and_opt_in();
+    test_all_full_decode_caps_large_frames();
     test_reject_bad_frames_without_flow_events();
     test_igmp_and_vrrp_capture_to_decoded_flows();
     test_unknown_protocol_raw_flow_is_opt_in_and_metadata_only();
+    test_ipv6_capture_groups_family_aware_flows();
+    test_ipv6_fragment_reassembly_defers_flow();
+    test_ipv6_fragment_reassembly_defers_flow();
     test_sll_ntp_reply_reaches_flow_decoder();
     test_bounded_event_queue_drops_newest();
     test_three_second_rate_sampling_and_reset();

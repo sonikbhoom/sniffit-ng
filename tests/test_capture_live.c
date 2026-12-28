@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 static const uint8_t probe[] = "sniffit-ng-loopback-probe";
+static const uint8_t ipv6_probe[] = "sniffit-ng-ipv6-loopback";
 
 static int capture_unavailable(const char *error)
 {
@@ -31,9 +32,11 @@ int main(void)
     struct sn_capture_packet packet;
     struct sn_packet_view view;
     struct sockaddr_in destination = {0};
+    struct sockaddr_in6 destination_ipv6 = {0};
     int socket_fd;
     ssize_t sent;
-    bool found = false;
+    bool found_ipv4 = false;
+    bool found_ipv6 = false;
     struct pollfd capture_poll;
 
     if (!sn_enable_capture_capability(error, sizeof(error))) {
@@ -90,6 +93,24 @@ int main(void)
         return 1;
     }
 
+    socket_fd = socket(AF_INET6, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (socket_fd < 0) {
+        perror("socket AF_INET6");
+        sn_capture_close(capture);
+        return 1;
+    }
+    destination_ipv6.sin6_family = AF_INET6;
+    destination_ipv6.sin6_port = htons(9U);
+    destination_ipv6.sin6_addr = (struct in6_addr)IN6ADDR_LOOPBACK_INIT;
+    sent = sendto(socket_fd, ipv6_probe, sizeof(ipv6_probe) - 1U, 0,
+                  (struct sockaddr *)&destination_ipv6, sizeof(destination_ipv6));
+    close(socket_fd);
+    if (sent != (ssize_t)(sizeof(ipv6_probe) - 1U)) {
+        perror("sendto IPv6");
+        sn_capture_close(capture);
+        return 1;
+    }
+
     for (unsigned int attempt = 0U; attempt < 20U; ++attempt) {
         enum sn_capture_result result = sn_capture_next(
             capture, &packet, error, sizeof(error));
@@ -114,14 +135,27 @@ int main(void)
                                           &view) == SN_PACKET_OK &&
             view.protocol == 17U && view.payload_length == sizeof(probe) - 1U &&
             memcmp(view.payload, probe, sizeof(probe) - 1U) == 0) {
-            found = true;
+            found_ipv4 = true;
+        }
+        {
+            struct sn_ipv6_packet_view ipv6_view;
+            if (sn_packet_parse_link_ipv6(packet.data, packet.captured_length,
+                                          packet.link_type, &ipv6_view) == SN_PACKET_OK &&
+                ipv6_view.next_header == 17U &&
+                ipv6_view.payload_length == sizeof(ipv6_probe) - 1U &&
+                memcmp(ipv6_view.payload, ipv6_probe, sizeof(ipv6_probe) - 1U) == 0) {
+                found_ipv6 = true;
+            }
+        }
+        if (found_ipv4 && found_ipv6) {
             break;
         }
     }
 
     sn_capture_close(capture);
-    if (!found) {
-        fprintf(stderr, "did not observe the self-generated loopback UDP probe\n");
+    if (!found_ipv4 || !found_ipv6) {
+        fprintf(stderr, "did not observe both self-generated loopback UDP probes (IPv4=%d IPv6=%d)\n",
+                found_ipv4 ? 1 : 0, found_ipv6 ? 1 : 0);
         return 1;
     }
     puts("live loopback capture test passed");

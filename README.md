@@ -17,11 +17,11 @@ ctest --test-dir build --output-on-failure
 
 ## Executive Summary
 
-Sniffit NG 0.1.8 is a lightweight terminal network monitor and packet analyzer. Watch a network interface live or open a saved capture. Sniffit groups packets into connections, shows traffic in both directions, and displays selected details about supported protocols. This can help you see whether a connection attempt received a reply and where an exchange may have stopped. It cannot prove that an application worked or determine whether traffic is malicious.
+Sniffit NG 0.1.9 is a lightweight terminal network monitor and packet analyzer. Watch a network interface live or open a saved capture. Sniffit groups packets into connections, shows traffic in both directions, and displays selected details about supported protocols. This can help you see whether a connection attempt received a reply and where an exchange may have stopped. It cannot prove that an application worked or determine whether traffic is malicious.
 
 Use Sniffit NG only on systems and networks you own or have permission to monitor. Normal display shows summaries, not packet contents. Packet recording and payload viewing are separate, opt-in features with privacy checks.
 
-Version 0.1.8 adds an isolated IPv6 base-header parser with Ethernet, Linux cooked v1 and VLAN framing tests. IPv6 capture dispatch, extension-header parsing, flow tracking and display are not yet integrated.
+Version 0.1.9 adds bounded IPv6 foundation support: Ethernet, Linux cooked v1 and VLAN framing; direct TCP/UDP; extension-header classification; first-fragment metadata and bounded reassembly; packet-local ICMPv6/NDP, DHCPv6, OSPFv3 and RIPng summaries; and jumbogram classification. Live IPv6 capture is not yet verified, and OSPFv3/neighbor details, deep LSA parsing and live jumbogram payload assembly remain open.
 
 ### Recent updates in 0.1.7
 
@@ -46,12 +46,12 @@ Version 0.1.8 adds an isolated IPv6 base-header parser with Ethernet, Linux cook
 - Press `5` to filter by `tcp`, `udp`, `icmp`, `igmp`, `vrrp`, `bgp`, `dhcp4`, `gre`, `ospf2`, or `all`. BGP and DHCPv4 match their transport ports; selecting them does not require each packet to contain a complete protocol message.
 - A terminal view with connection details, basic source/destination filters, and configurable TCP/UDP priority ports.
 - A shared startup checklist shows enabled and disabled capture, privacy and extension settings before the TUI starts.
-- Focused entry points share the same IPv4 capture, parser, flow and UI libraries: `sniffit-dns` shows DNS over TCP/UDP port 53 and mDNS over UDP/5353, `sniffit-lan` shows supported IPv4 LAN services (ICMP, IGMP, VRRP, DNS, DHCPv4, SSDP, and mDNS), and `sniffit-routing` shows BGP, GRE, and OSPFv2. `sniffit-scancap` shows scan-style probes and traceroute/echo traffic and keeps a 30-day SQLite history (see below). Version 0.1.7 also groups local outbound ICMP echo sessions, adds Telnet hex ASCII rendering, and includes opt-in CVE-2026-142748 request-attempt detection with dedicated owner-only alert logging. These profiles filter the displayed flows; they do not narrow capture or packet accounting. IPv6, including IPv6 mDNS, is not yet supported. `arpwatch-ng-tui` is a separate, low-level observer for seeing which local IPv4 peers are chatting via ARP; it is not intended to merge into the IP flow view.
+- Focused entry points share the same IPv4 capture, parser, flow and UI libraries: `sniffit-dns` shows DNS over TCP/UDP port 53 and mDNS over UDP/5353, `sniffit-lan` shows supported IPv4 LAN services (ICMP, IGMP, VRRP, DNS, DHCPv4, SSDP, and mDNS), and `sniffit-routing` shows BGP, GRE, and OSPFv2. `sniffit-scancap` shows scan-style probes and traceroute/echo traffic and keeps a 30-day SQLite history (see below). Version 0.1.7 also groups local outbound ICMP echo sessions, adds Telnet hex ASCII rendering, and includes opt-in CVE-2026-142748 request-attempt detection with dedicated owner-only alert logging. These profiles filter the displayed flows; they do not narrow capture or packet accounting. IPv6 base-header TCP/UDP flows, ICMPv6 Echo/NDP summaries, bounded extension-header/fragment handling, DHCPv6, OSPFv3 fixed headers and RIPng metadata are supported in synthetic/offline parser tests. Live IPv6 capture remains unverified. `arpwatch-ng-tui` is a separate, low-level observer for seeing which local IPv4 peers are chatting via ARP; it is not intended to merge into the IP flow view.
 - UDP DNS traffic to port 53 is grouped into one session per IPv4 client/resolver pair, independent of the client's ephemeral port. The detail history retains the latest 32 decoded DNS messages in capture order and expires after five minutes without traffic.
 - UDP port 1900 is labeled SSDP as a service hint. Recognized UPnP discovery searches, announcements, and replies show the message type and discovery target (`ST` or `NT`) in flow details. The monitor does not send discovery requests or fetch advertised device URLs.
 - Per-flow detail-pane security advisories for recognized cleartext or unauthenticated services, kept separate from protocol summaries.
 
-These are summaries, not complete protocol decoders. IPv6 is not yet supported. TCP is not reassembled across packets, so a message split between packets may be missed. HTTPS contents are not decrypted. Sniffit limits how many connections and details it keeps in memory. Multi-day use still needs longer testing.
+These are summaries, not complete protocol decoders. IPv6 foundation support is synthetic/offline validated, with live IPv6 capture not yet verified. TCP is not reassembled across packets, so a message split between packets may be missed. HTTPS contents are not decrypted. Sniffit limits how many connections and details it keeps in memory. Multi-day use still needs longer testing.
 
 ### ARP replay and live capture
 
@@ -82,6 +82,7 @@ The checklist reflects the effective settings for this run. Config options belon
 | Checklist item | Enable with | Notes |
 | --- | --- | --- |
 | Payload inspection | `inspect_payloads = true` and the decode acknowledgment below | Bounded in-memory inspection; not persistent logging. |
+| All packet hex/ASCII | `all_full_decode = true` and the decode acknowledgment below | May expose credentials and other private data in captured packets. |
 | Telnet packet hex | `full_decode = true` and the decode acknowledgment below | May contain cleartext credentials and private data. |
 | mDNS packet hex | `mdns_full_decode = true` and the decode acknowledgment below | May reveal private device and service names. |
 | External plugins | `tainted_extensions = true` and the external-plugin acknowledgment below | Trusted native code; not sandboxed. |
@@ -124,7 +125,7 @@ ctest --test-dir build --output-on-failure
 sudo ./build/sniffit-ng --interface lo
 ```
 
-The Clang and GCC package suites currently register 33 tests; 32 runnable tests pass, and the loopback live-capture test is skipped when the environment has no authorized raw-capture capability. Live loopback verification is not replaced by synthetic or replay tests.
+The Clang and GCC package suites currently register 34 tests; 33 runnable tests pass, and the loopback live-capture test is skipped when the environment has no authorized raw-capture capability. The loopback test now checks both IPv4 and IPv6 probes when capability is available. Live loopback verification is not replaced by synthetic or replay tests.
 
 `--inspect-pcap FILE` prints packet-by-packet capture lengths, timestamps, supported link-layer source metadata, IPv4 endpoint claims, TCP flags, and hexadecimal IPv4/TCP headers. It does not print packet payloads. The IPv4 source is not authenticated; Ethernet source addresses identify only the local link, and Ethernet pcaps do not record ingress versus egress direction. Linux cooked v1 records include their packet-type direction when available. TCP checksum values are shown but not validated. This is an offline diagnostic mode and does not alter or restart a live capture.
 
@@ -177,7 +178,7 @@ Only monitor systems and networks you own or are explicitly authorized to inspec
 
 External address lookup is off by default. To opt in, add `resolve_external_addr = true` to the config file. If the selected live interface has an RFC 1918 IPv4 address, Sniffit makes one HTTPS request to `https://ifconfig.io/ip` at startup and shows the returned address in the title bar. The service can observe your public network address. No request is made for offline replay, public interface addresses, or when the setting is absent or false. If the lookup fails, monitoring continues with local interface information only.
 
-Built-in flow summaries and protocol details do not display packet contents. A researcher-supplied raw extension can emit sensitive information, so treat its output as potentially sensitive. Full-packet recording and built-in payload viewing are separate, opt-in features.
+By default, built-in flow summaries and protocol details do not display packet contents. A researcher-supplied raw extension can emit sensitive information, so treat its output as potentially sensitive. Full-packet recording and built-in payload viewing are separate, opt-in features.
 
 Do not use Sniffit NG or an extension to bypass encryption or access controls. Circumvention may violate applicable law, including anti-circumvention provisions of the U.S. DMCA (17 U.S.C. 1201); laws, exceptions, and exemptions vary by jurisdiction and circumstance. This project is not legal advice. See the [U.S. Copyright Office DMCA information](https://www.copyright.gov/dmca/).
 
@@ -198,6 +199,17 @@ inspect_payloads = true
 
 The config is read from `$XDG_CONFIG_HOME/sniffit-ng/config` or `~/.config/sniffit-ng/config`. Use `--config FILE` to select another file. The `--inspect-payloads` option also requires the same built-in decode acknowledgment. Missing acknowledgment fails closed. The single acknowledgment covers all sensitive built-in modes, while payload logging and pcap recording each require their separate per-run interactive confirmation.
 
+`all_full_decode = true` enables packet hex and a printable ASCII gutter for accepted IPv4 flows across the supported decoders. It is off by default and requires the exact active acknowledgment comment:
+
+```ini
+all_full_decode = true
+## User acknowledges built-in decoding, raw headers, payload display, packet bytes, and CVE request inspection may expose sensitive data and is authorized for this network.
+```
+
+The view can reveal credentials, headers, message contents and other private data. It retains up to eight recent complete captured frames globally in memory, shared with the existing Telnet, mDNS and scan packet views; each record stores at most 65,535 bytes. Records may be evicted by traffic from other flows. New all-flow retention excludes fragmented, malformed and truncated packets; separately enabled existing views retain their documented behavior. Flow display filters and service profiles do not limit which accepted flows are retained. The option itself does not write packets to disk; independently enabled recording or scan-database options retain their own behavior. `PgUp`/`PgDn` scroll the detail history, `Home`/`End` jump to its beginning/end, and `Ctrl-L` requests a full detail-screen repaint.
+
+ASCII rendering substitutes dots for control and high-bit bytes. It is a packet-byte view, not TCP stream reassembly or decryption: TLS, SSH and other encrypted traffic remain encrypted, although unencrypted handshake or metadata bytes may be readable.
+
 `full_decode = true` is a separate opt-in for the Telnet flow detail pane. It retains at most eight complete captured TCP/23 frames in memory and shows the latest matching frame as offset-based hex with a printable ASCII gutter, including link, IP, TCP, and payload bytes. Non-printable bytes are displayed as dots in the ASCII gutter. It does not write packet bytes to disk. Captured bytes can still be decoded into cleartext credentials or private data, so enabling it requires this exact active comment:
 
 ```ini
@@ -212,7 +224,7 @@ mdns_full_decode = true
 ## User acknowledges built-in decoding, raw headers, payload display, packet bytes, and CVE request inspection may expose sensitive data and is authorized for this network.
 ```
 
-Press Enter on the UDP flow to see the latest retained frame. The Telnet and mDNS views share the eight-frame in-memory limit and do not write packets to disk. The mDNS view selects by port, not by inspecting the payload, and does not retain fragmented UDP packets.
+Press Enter on the UDP flow to see the latest retained frame. The Telnet, mDNS, scan and all-flow packet views share the eight-frame in-memory limit. The mDNS view selects by port, not by inspecting the payload, and does not retain fragmented UDP packets.
 
 ### CVE tooling
 

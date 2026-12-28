@@ -24,6 +24,7 @@ static void display_startup(const struct sn_ui_startup_options *options, bool co
 {
     struct startup_item items[] = {
         {"Payload inspection", "Sensitive payload data", options->payload_inspection},
+        {"All packet hex/ASCII", "May expose credentials and private data", options->all_packet_hex},
         {"Telnet packet hex", "May expose credentials and private data", options->telnet_hex},
         {"mDNS packet hex", "May expose device and service names", options->mdns_hex},
         {"External plugins", "Trusted native code; may inspect packets", options->tainted_extensions},
