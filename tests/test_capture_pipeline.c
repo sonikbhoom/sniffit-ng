@@ -39,6 +39,14 @@ static void write_be16(uint8_t *bytes, uint16_t value)
     bytes[1] = (uint8_t)(value & 0xffU);
 }
 
+static void write_be32(uint8_t *bytes, uint32_t value)
+{
+    bytes[0] = (uint8_t)(value >> 24);
+    bytes[1] = (uint8_t)(value >> 16);
+    bytes[2] = (uint8_t)(value >> 8);
+    bytes[3] = (uint8_t)value;
+}
+
 static void make_tcp_frame(uint8_t *frame)
 {
     uint8_t *ip = frame + ETHERNET_LENGTH;
@@ -701,11 +709,49 @@ static void verify_ipv6_pipeline(void)
     write_be16(frame + ETHERNET_LENGTH + 42U, 53U);
     write_be16(frame + ETHERNET_LENGTH + 44U, 8U);
 
-    dead_capture = pcap_open_dead(DLT_EN10MB, (int)sizeof(frame));
+    dead_capture = pcap_open_dead(DLT_EN10MB, 256);
     assert(dead_capture != NULL);
     dumper = pcap_dump_open(dead_capture, path_template);
     assert(dumper != NULL);
     dump_packet(dumper, frame, sizeof(frame), sizeof(frame), 40L);
+
+    uint8_t final_fragment[70U] = {0};
+    uint8_t *fragment_ip = final_fragment + ETHERNET_LENGTH;
+    memcpy(final_fragment, frame, ETHERNET_LENGTH);
+    write_be16(final_fragment + 12U, 0x86ddU);
+    fragment_ip[0] = 0x60U;
+    write_be16(fragment_ip + 4U, 16U);
+    fragment_ip[6] = 44U;
+    fragment_ip[7] = 64U;
+    memcpy(fragment_ip + 8U, ip + 8U, 32U);
+    fragment_ip[40] = 17U;
+    write_be16(fragment_ip + 42U, 0x0008U);
+    write_be32(fragment_ip + 44U, 1234U);
+    write_be16(fragment_ip + 48U, 53000U);
+    write_be16(fragment_ip + 50U, 53U);
+    write_be16(fragment_ip + 52U, 8U);
+    write_be16(fragment_ip + 54U, 0U);
+    dump_packet(dumper, final_fragment, sizeof(final_fragment),
+                sizeof(final_fragment), 41L);
+
+    uint8_t first_fragment[70U] = {0};
+    uint8_t *first_ip = first_fragment + ETHERNET_LENGTH;
+    memcpy(first_fragment, frame, ETHERNET_LENGTH);
+    write_be16(first_fragment + 12U, 0x86ddU);
+    first_ip[0] = 0x60U;
+    write_be16(first_ip + 4U, 16U);
+    first_ip[6] = 44U;
+    first_ip[7] = 64U;
+    memcpy(first_ip + 8U, ip + 8U, 32U);
+    first_ip[40] = 17U;
+    write_be16(first_ip + 42U, 0x0000U);
+    write_be32(first_ip + 44U, 1234U);
+    write_be16(first_ip + 48U, 53000U);
+    write_be16(first_ip + 50U, 53U);
+    write_be16(first_ip + 52U, 8U);
+    write_be16(first_ip + 54U, 0U);
+    dump_packet(dumper, first_fragment, sizeof(first_fragment),
+                sizeof(first_fragment), 42L);
     assert(pcap_dump_flush(dumper) == 0);
     pcap_dump_close(dumper);
     pcap_close(dead_capture);
@@ -722,6 +768,14 @@ static void verify_ipv6_pipeline(void)
     assert(sn_monitor_next_event(monitor, &event));
     assert(event.kind == SN_MONITOR_FLOW_CREATED);
     assert(event.flow.endpoints[0].address_family == SN_ADDRESS_FAMILY_IPV6);
+    assert(sn_capture_next(capture, &packet, error, sizeof(error)) == SN_CAPTURE_PACKET);
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(!sn_monitor_next_event(monitor, &event));
+    assert(sn_capture_next(capture, &packet, error, sizeof(error)) == SN_CAPTURE_PACKET);
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(sn_monitor_next_event(monitor, &event));
+    assert(event.kind == SN_MONITOR_FLOW_UPDATED);
+    assert(sn_flow_table_count(&monitor->flows) == 1U);
     assert(sn_capture_next(capture, &packet, error, sizeof(error)) == SN_CAPTURE_EOF);
 
     sn_monitor_destroy(monitor);
