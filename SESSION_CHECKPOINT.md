@@ -216,3 +216,10 @@ Items 1-8 in the earlier Next Work list remain open, plus the new `PLAN.md` inte
 - Added bounded IPv6 foundation support across framing, direct TCP/UDP, extension classification, fragmentation reassembly, ICMPv6/NDP, DHCPv6, OSPFv3 fixed headers and RIPng metadata.
 - Extended the authorized live-loopback CTest probe to check both IPv4 and IPv6 UDP observations. The live gate skips without `CAP_NET_RAW`; no live IPv6 capture was successfully verified in this session.
 - Publication does not claim live IPv6 readiness, jumbogram payload assembly or OSPFv3/RIPng stateful analysis.
+
+## Release gate closed - 2026-12-28
+
+- The capability-enabled GCC loopback CTest observed both generated IPv4 and IPv6 UDP probes on `lo`; `capture_live_loopback` passed 0.11 seconds.
+- The full GCC suite passed 34/34 with the temporary `CAP_NET_RAW` test capability. The Clang suite passed 33 runnable tests with the live test skipped because its sanitizer runtime cannot use file capabilities.
+- The offline IPv6 capture pipeline now covers direct UDP and out-of-order Fragment completion through libpcap, monitor, reassembly and flow state.
+- Live network IPv6 traffic beyond authorized loopback, jumbogram payload assembly and OSPFv3/RIPng stateful analysis remain open.
