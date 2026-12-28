@@ -224,6 +224,12 @@ Items 1-8 in the earlier Next Work list remain open, plus the new `PLAN.md` inte
 - The offline IPv6 capture pipeline now covers direct UDP and out-of-order Fragment completion through libpcap, monitor, reassembly and flow state.
 - Live network IPv6 traffic beyond authorized loopback, jumbogram payload assembly and OSPFv3/RIPng stateful analysis remain open.
 
+## Live HTTPS session alignment - 2026-12-28
+
+- The `ppp0` live TUI was observed with TCP/443 rows aligned by endpoint pair; repeated ephemeral client ports no longer appear as disconnected sessions for the same remote IP and HTTPS service port.
+- The implementation remains packet-level aggregation: a flow may include repeated connections and reverse traffic, and it does not prove any individual TCP 4-tuple remains established.
+- Unit regressions cover repeated IPv4 and IPv6 ephemeral ports. Live alignment was visually confirmed on `ppp0`, not as a packet-stream/TCP reassembly claim.
+
 ## Post-0.2.0 backlog progress - 2026-12-28
 
 - Expanded the libFuzzer packet target to structured and raw IPv4/IPv6 Ethernet and Linux-SLL frames. A 20,000-run ASan/UBSan smoke pass completed with 521 coverage counters and no crash; corpus-backed/fault minimization remains open.

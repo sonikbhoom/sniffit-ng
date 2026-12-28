@@ -17,11 +17,11 @@ ctest --test-dir build --output-on-failure
 
 ## Executive Summary
 
-Sniffit NG 0.2.0 is a lightweight terminal network monitor and packet analyzer. Watch a network interface live or open a saved capture. Sniffit groups packets into connections, shows traffic in both directions, and displays selected details about supported protocols. This can help you see whether a connection attempt received a reply and where an exchange may have stopped. It cannot prove that an application worked or determine whether traffic is malicious.
+Sniffit NG 0.2.2 is a lightweight terminal network monitor and packet analyzer. Watch a network interface live or open a saved capture. Sniffit groups packets into connections, shows traffic in both directions, and displays selected details about supported protocols. This can help you see whether a connection attempt received a reply and where an exchange may have stopped. It cannot prove that an application worked or determine whether traffic is malicious.
 
 Use Sniffit NG only on systems and networks you own or have permission to monitor. Normal display shows summaries, not packet contents. Packet recording and payload viewing are separate, opt-in features with privacy checks.
 
-Version 0.2.0 completes the bounded IPv6 foundation: Ethernet, Linux cooked v1 and VLAN framing; direct TCP/UDP; extension-header classification; first-fragment metadata and bounded reassembly; packet-local ICMPv6/NDP, DHCPv6, OSPFv3 and RIPng summaries; jumbogram classification; and authorized IPv6 loopback capture verification. Production traffic, jumbogram payload assembly and deeper OSPFv3/RIPng stateful analysis still require separate evidence.
+Version 0.2.2 completes the bounded IPv6 foundation and adds live-aligned TCP/443 session grouping: Ethernet, Linux cooked v1 and VLAN framing; direct TCP/UDP; extension-header classification; first-fragment metadata and bounded reassembly; packet-local ICMPv6/NDP, DHCPv6, OSPFv3 and RIPng summaries; jumbogram classification; and authorized IPv6 loopback capture verification. Production traffic, jumbogram payload assembly and deeper OSPFv3/RIPng stateful analysis still require separate evidence.
 
 ### Recent updates in 0.1.7
 
