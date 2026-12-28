@@ -296,8 +296,8 @@ static void draw_screen(struct sn_monitor *monitor,
     }
     draw_title_line(title, local_address_start, local_address_length,
                     colors_enabled);
-    mvprintw(1, 0, "%-5s %-15s:%-5s <-> %-15s:%-5s %s",
-             "PROTO", "ENDPOINT A", "PORT", "ENDPOINT B", "PORT",
+    mvprintw(1, 0, "%-7s %-15s:%-5s <-> %-15s:%-5s %s",
+             "MARKER", "ENDPOINT A", "PORT", "ENDPOINT B", "PORT",
              "PACKETS A>B/B>A");
     mvhline(2, 0, ACS_HLINE, COLS);
 
@@ -335,8 +335,13 @@ static void draw_screen(struct sn_monitor *monitor,
         } else {
             (void)format_flow_endpoint(&flow->endpoints[1], endpoint_b, sizeof(endpoint_b));
         }
+        char marker[3];
+        sn_ui_format_flow_marker(priority_flow,
+                                 endpoint_a_is_local || endpoint_b_is_local,
+                                 marker, sizeof(marker));
         attrset(session_attributes);
-        mvprintw((int)row + 3, 0, "%-5s ", protocol_name(flow->protocol));
+        mvprintw((int)row + 3, 0, "%-2.2s %-5.5s ", marker,
+                 protocol_name(flow->protocol));
         attrset(row_attributes | (priority_flow ? priority_attributes :
                  (apply_flow_colors && endpoint_a_is_local ?
                   COLOR_PAIR(UI_COLOR_LOCAL_ADDRESS) : 0)));

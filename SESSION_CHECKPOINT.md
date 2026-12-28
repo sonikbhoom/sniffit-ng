@@ -223,3 +223,11 @@ Items 1-8 in the earlier Next Work list remain open, plus the new `PLAN.md` inte
 - The full GCC suite passed 34/34 with the temporary `CAP_NET_RAW` test capability. The Clang suite passed 33 runnable tests with the live test skipped because its sanitizer runtime cannot use file capabilities.
 - The offline IPv6 capture pipeline now covers direct UDP and out-of-order Fragment completion through libpcap, monitor, reassembly and flow state.
 - Live network IPv6 traffic beyond authorized loopback, jumbogram payload assembly and OSPFv3/RIPng stateful analysis remain open.
+
+## Post-0.2.0 backlog progress - 2026-12-28
+
+- Expanded the libFuzzer packet target to structured and raw IPv4/IPv6 Ethernet and Linux-SLL frames. A 20,000-run ASan/UBSan smoke pass completed with 521 coverage counters and no crash; corpus-backed/fault minimization remains open.
+- Added and passed bounded non-IP Ethernet classification for LLDP, STP, RSTP, LACP and CDP plus VLAN/truncated fixtures. This is protocol classification only; LLDP/STP/LACP TLV/BDPU decoders and active monitor flow integration remain open.
+- Added text-accessibility markers `P`, `L` and `PL` to the flow table complementing priority/local colors. Existing continuous detail refresh and PTY coverage remain passing.
+- SSH/TCP22 already has bounded header-only raw metadata and payload exclusion in protocol, monitor, pipeline and PTY tests; plaintext banner/key-exchange metadata parsing remains a separate implementation.
+- CPack 0.2.0 artifacts were generated. ELF NEEDED is `libpcap.so.1`; DEB metadata accepts `libpcap0.8 | libpcap0.8t64`, RPM requires `libpcap.so.1`, and all six executables passed `--help`. Clean disposable-system install/remove checks remain unverified.

@@ -315,6 +315,83 @@ enum sn_packet_result sn_packet_parse_ipv6(
     return SN_PACKET_OK;
 }
 
+enum sn_packet_result sn_packet_parse_link_non_ip(
+    const uint8_t *captured,
+    size_t captured_length,
+    enum sn_packet_link_type link_type,
+    struct sn_ethernet_packet_view *view)
+{
+    size_t network_offset;
+    uint16_t ethertype;
+    const uint8_t *payload;
+    size_t payload_length;
+
+    if (view == NULL) {
+        return SN_PACKET_MALFORMED;
+    }
+    *view = (struct sn_ethernet_packet_view){0};
+    if (captured == NULL) {
+        return SN_PACKET_MALFORMED;
+    }
+    if (link_type == SN_PACKET_LINK_ETHERNET) {
+        network_offset = ETHERNET_HEADER_LENGTH;
+        if (captured_length < network_offset) {
+            return SN_PACKET_TRUNCATED;
+        }
+        memcpy(view->destination_mac, captured, 6U);
+        memcpy(view->source_mac, captured + 6U, 6U);
+        ethertype = read_be16(captured + 12U);
+        while (is_vlan_ethertype(ethertype)) {
+            if (view->vlan_depth == 2U) {
+                return SN_PACKET_MALFORMED;
+            }
+            if (captured_length - network_offset < 4U) {
+                return SN_PACKET_TRUNCATED;
+            }
+            ethertype = read_be16(captured + network_offset + 2U);
+            network_offset += 4U;
+            ++view->vlan_depth;
+        }
+    } else if (link_type == SN_PACKET_LINK_LINUX_SLL) {
+        network_offset = LINUX_SLL_HEADER_LENGTH;
+        if (captured_length < network_offset) {
+            return SN_PACKET_TRUNCATED;
+        }
+        ethertype = read_be16(captured + 14U);
+    } else {
+        return SN_PACKET_UNSUPPORTED;
+    }
+
+    view->ethertype = ethertype;
+    payload = captured + network_offset;
+    payload_length = captured_length - network_offset;
+    view->payload = payload;
+    view->payload_length = payload_length;
+
+    if (ethertype == 0x0806U) {
+        view->protocol = SN_NON_IP_ARP;
+    } else if (ethertype == 0x88ccU) {
+        view->protocol = SN_NON_IP_LLDP;
+    } else if (ethertype == 0x8809U) {
+        if (payload_length >= 1U && payload[0] == 1U) {
+            view->protocol = SN_NON_IP_LACP;
+        }
+    } else if (payload_length >= 8U &&
+               payload[0] == 0x42U && payload[1] == 0x42U && payload[2] == 0x03U) {
+        view->protocol = payload[5] >= 2U ? SN_NON_IP_RSTP : SN_NON_IP_STP;
+    } else if (payload_length >= 8U &&
+               payload[0] == 0xaaU && payload[1] == 0xaaU && payload[2] == 0x03U &&
+               payload[3] == 0U && payload[4] == 0U && payload[5] == 0x0cU &&
+               read_be16(payload + 6U) == 0x2000U) {
+        view->protocol = SN_NON_IP_CDP;
+    }
+
+    if (view->protocol == SN_NON_IP_UNKNOWN) {
+        return SN_PACKET_UNSUPPORTED;
+    }
+    return SN_PACKET_OK;
+}
+
 enum sn_packet_result sn_packet_parse_link_ipv6(
     const uint8_t *captured,
     size_t captured_length,

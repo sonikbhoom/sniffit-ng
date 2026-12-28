@@ -17,6 +17,26 @@ enum sn_packet_link_type {
     SN_PACKET_LINK_LINUX_SLL
 };
 
+enum sn_non_ip_protocol {
+    SN_NON_IP_UNKNOWN,
+    SN_NON_IP_ARP,
+    SN_NON_IP_LLDP,
+    SN_NON_IP_STP,
+    SN_NON_IP_RSTP,
+    SN_NON_IP_LACP,
+    SN_NON_IP_CDP
+};
+
+struct sn_ethernet_packet_view {
+    uint8_t source_mac[6];
+    uint8_t destination_mac[6];
+    uint16_t ethertype;
+    uint8_t vlan_depth;
+    enum sn_non_ip_protocol protocol;
+    const uint8_t *payload;
+    size_t payload_length;
+};
+
 struct sn_packet_view {
     uint8_t source_ipv4[4];
     uint8_t destination_ipv4[4];
@@ -73,6 +93,12 @@ enum sn_packet_result sn_packet_parse_ipv6(
     const uint8_t *captured,
     size_t captured_length,
     struct sn_ipv6_packet_view *view);
+
+enum sn_packet_result sn_packet_parse_link_non_ip(
+    const uint8_t *captured,
+    size_t captured_length,
+    enum sn_packet_link_type link_type,
+    struct sn_ethernet_packet_view *view);
 
 enum sn_packet_result sn_packet_parse_link_ipv6(
     const uint8_t *captured,

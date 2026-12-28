@@ -40,16 +40,17 @@ Version 0.2.0 completes the bounded IPv6 foundation: Ethernet, Linux cooked v1 a
 ### What it currently supports
 
 - Live capture and saved pcap files on Ethernet and Linux cooked v1 (SLL) links.
-- IPv4 connections, packet counts, traffic rates, address and port filters, and packet error counts.
-- Short summaries for TCP, UDP, Telnet negotiation/control, HTTP/1.x, TLS records, DNS and mDNS/DNS-SD, DHCPv4/BOOTP, NTP, SNMP, Syslog, RADIUS, TACACS+, QUIC, RTP/RTCP, ICMP, IGMP, VRRP, GRE outer headers, OSPFv2 headers, and complete packet-local BGP message headers.
+- IPv4 and IPv6 connections, packet counts, traffic rates, address and port filters, and packet error counts.
+- Short summaries for TCP, UDP, Telnet negotiation/control, HTTP/1.x, TLS records, DNS and mDNS/DNS-SD, DHCPv4/BOOTP and DHCPv6, NTP, SNMP, Syslog, RADIUS, TACACS+, QUIC, RTP/RTCP, ICMP/ICMPv6, IGMP, VRRP, GRE outer headers, OSPFv2/OSPFv3 fixed headers, bounded RIPng route-entry metadata, and complete packet-local BGP message headers.
 - mDNS on UDP/5353 is decoded by default into bounded question and resource-record summaries. TXT values are printable-sanitized and capped; regular DNS/53 TXT values remain hidden. Full mDNS packet hex requires `mdns_full_decode = true` and the shared sensitive-data decode acknowledgment. Native mDNS uses link-local multicast and does not cross subnets or VLANs without a reflector or proxy. Enterprise networks commonly restrict it; where permitted or reflected, service names and TXT metadata are visible. Capture only networks you are authorized to monitor.
-- Press `5` to filter by `tcp`, `udp`, `icmp`, `igmp`, `vrrp`, `bgp`, `dhcp4`, `gre`, `ospf2`, or `all`. BGP and DHCPv4 match their transport ports; selecting them does not require each packet to contain a complete protocol message.
+- Press `5` to filter by `tcp`, `udp`, `icmp`, `igmp`, `vrrp`, `bgp`, `dhcp4`, `gre`, `ospf2`, or `all`. BGP and DHCPv4 match their transport ports; selecting them does not require each packet to contain a complete protocol message. IPv6 flows are grouped separately by family and retain family-aware endpoints and decode history.
 - A terminal view with connection details, basic source/destination filters, and configurable TCP/UDP priority ports.
 - A shared startup checklist shows enabled and disabled capture, privacy and extension settings before the TUI starts.
 - Focused entry points share the same IPv4 capture, parser, flow and UI libraries: `sniffit-dns` shows DNS over TCP/UDP port 53 and mDNS over UDP/5353, `sniffit-lan` shows supported IPv4 LAN services (ICMP, IGMP, VRRP, DNS, DHCPv4, SSDP, and mDNS), and `sniffit-routing` shows BGP, GRE, and OSPFv2. `sniffit-scancap` shows scan-style probes and traceroute/echo traffic and keeps a 30-day SQLite history (see below). Version 0.1.7 also groups local outbound ICMP echo sessions, adds Telnet hex ASCII rendering, and includes opt-in CVE-2026-142748 request-attempt detection with dedicated owner-only alert logging. These profiles filter the displayed flows; they do not narrow capture or packet accounting. IPv6 base-header TCP/UDP flows, ICMPv6 Echo/NDP summaries, bounded extension-header/fragment handling, DHCPv6, OSPFv3 fixed headers and RIPng metadata are supported with synthetic/offline coverage and authorized IPv6 loopback verification. `arpwatch-ng-tui` is a separate, low-level observer for seeing which local IPv4 peers are chatting via ARP; it is not intended to merge into the IP flow view.
 - UDP DNS traffic to port 53 is grouped into one session per IPv4 client/resolver pair, independent of the client's ephemeral port. The detail history retains the latest 32 decoded DNS messages in capture order and expires after five minutes without traffic.
 - UDP port 1900 is labeled SSDP as a service hint. Recognized UPnP discovery searches, announcements, and replies show the message type and discovery target (`ST` or `NT`) in flow details. The monitor does not send discovery requests or fetch advertised device URLs.
 - Per-flow detail-pane security advisories for recognized cleartext or unauthenticated services, kept separate from protocol summaries.
+- Optional non-IP Ethernet classification for LLDP, STP/RSTP, LACP and CDP. This identifies bounded link-layer frames and does not claim full TLV, BPDU or neighbor-state decoding.
 
 These are summaries, not complete protocol decoders. IPv6 foundation support includes synthetic/offline and authorized loopback live validation; production IPv6 traffic and deeper routing state remain open. TCP is not reassembled across packets, so a message split between packets may be missed. HTTPS contents are not decrypted. Sniffit limits how many connections and details it keeps in memory. Multi-day use still needs longer testing.
 
@@ -89,7 +90,9 @@ The checklist reflects the effective settings for this run. Config options belon
 | Payload logging | `--payload-logging` (optionally `--payload-log /absolute/path`) | CLI-only; requires interactive authorization each run. |
 | Packet recording | `--write-pcap FILE` | CLI-only; requires interactive authorization each run. |
 | Priority port log | `priority_log = /absolute/path.jsonl` | Also requires a nonempty `ui_priority`; records matching inbound TCP/UDP headers. |
-| Raw flow metadata | `show_raw_flows = true` | Bounded IPv4 metadata only, not packet bytes. |
+| Raw flow metadata | `show_raw_flows = true` | Bounded metadata flows for otherwise unsupported protocols, not packet bytes. |
+| Hidden protocol filters | `hide_protocol = tcp,udp,...` | Hides selected protocols from the default list without stopping capture/counting. |
+| Priority text cues | Built into the flow table | Adds `P`, `L`, or `PL` text markers beside priority/local endpoints. |
 | External IP lookup | `resolve_external_addr = true` | Live RFC1918 interfaces may send one request to ifconfig.io. |
 | Promiscuous capture | `--promiscuous` with `--interface DEVICE` | CLI-only; may receive traffic beyond frames addressed to this host. |
 | Scan database | `sniffit-scancap --interface DEVICE`, or `--scan-db /absolute/dir` with `--read-pcap` | Persistent claimed-source metadata; 30-day retention. |
@@ -146,10 +149,10 @@ With Clang/libFuzzer installed, build the optional Ethernet/SLL parser fuzzer an
 cmake -S . -B build/fuzz -DCMAKE_C_COMPILER=clang \
 	-DSNIFFIT_NG_BUILD_PACKET_FUZZER=ON -DBUILD_TESTING=OFF
 cmake --build build/fuzz --target fuzz_packet
-./build/fuzz/fuzz_packet -runs=5000 -max_len=1024
+./build/fuzz/fuzz_packet -runs=20000 -max_len=2048
 ```
 
-The harness tries raw inputs and structured IPv4 frames over Ethernet/SLL, including TCP, UDP, ICMP, IGMP, and VRRP. Use a persistent corpus and longer runs for sustained fuzzing.
+The harness tries raw inputs and structured IPv4/IPv6 frames over Ethernet/SLL, including TCP, UDP, ICMP, IGMP, VRRP, extension headers and fragment metadata. Use a persistent corpus and longer runs for sustained fuzzing.
 
 Live capture uses non-promiscuous mode by default. Request promiscuous capture explicitly with `--promiscuous`. On Linux, capture can use a protected, root-owned installation with `CAP_NET_RAW` instead of running the whole program as root:
 
@@ -199,7 +202,7 @@ inspect_payloads = true
 
 The config is read from `$XDG_CONFIG_HOME/sniffit-ng/config` or `~/.config/sniffit-ng/config`. Use `--config FILE` to select another file. The `--inspect-payloads` option also requires the same built-in decode acknowledgment. Missing acknowledgment fails closed. The single acknowledgment covers all sensitive built-in modes, while payload logging and pcap recording each require their separate per-run interactive confirmation.
 
-`all_full_decode = true` enables packet hex and a printable ASCII gutter for accepted IPv4 flows across the supported decoders. It is off by default and requires the exact active acknowledgment comment:
+`all_full_decode = true` enables packet hex and a printable ASCII gutter for accepted IPv4 and IPv6 flows across the supported decoders. It is off by default and requires the exact active acknowledgment comment:
 
 ```ini
 all_full_decode = true
@@ -261,7 +264,9 @@ scan_full_decode = true
 
 The flow detail panel uses built-in service labels first, then the operating system's TCP/UDP services database (typically `/etc/services` on Linux). A local entry such as `my-device 45678/udp` labels an otherwise unmapped UDP port. These labels are port hints, not proof of what the packet contains.
 
-The UI marks the mode as active and labels source IPs as unauthenticated claims. Only packets accepted by the bounded IPv4/TCP parser are associated with flows; malformed or genuinely truncated packets are not retained for this view. Ethernet has no direction field; Linux cooked v1 provides its packet type and local-link source metadata. These fields clarify what this host captured but cannot cryptographically prove the remote origin. The in-memory history is capped at eight frames and each frame at 65,535 captured bytes; larger records show a storage-limit note.
+The UI marks the mode as active and labels source IPs as unauthenticated claims. Only packets accepted by the bounded packet parser are associated with flows; malformed or genuinely truncated packets are not retained for this view. Ethernet has no direction field; Linux cooked v1 provides its packet type and local-link source metadata. These fields clarify what this host captured but cannot cryptographically prove the remote origin. The in-memory history is capped at eight frames and each frame at 65,535 captured bytes; larger records show a storage-limit note.
+
+Rows also show text markers independent of terminal colors: `P` for a configured priority flow, `L` for a flow with a local endpoint, and `PL` when both apply.
 
 Set `ui_priority` to a comma-separated list of protocol-qualified ports, for example `ui_priority = 22/tcp,23/tcp,53/udp`. It defaults to `22/tcp,23/tcp`; accepted protocols are TCP and UDP, and ports must be in the range 1-65535. A flow matching either endpoint is always highlighted red, including when selected. Priority flows sort before other flows; within each group, flows with more total observed bytes sort first, with endpoint order as the deterministic tie-break. Set `ui_priority =` to disable priority ports.
 
@@ -283,7 +288,9 @@ The analyzer labels sources `high-count` or `low-count` based only on packet cou
 
 ### Decoder Modes and Extensions
 
-`show_raw_flows = true` adds bounded IPv4 metadata flows for protocols without a built-in summary; it does not display packet bytes. Decoder keys accept `simplified` or `raw` for the currently dispatched modules. Raw modes, packet/header hex, CVE request inspection and payload display all use the single decode acknowledgment above. Modes default to `simplified` and are selected at runtime through config. For TCP/22, `ssh = raw` displays validated IPv4 and TCP header bytes as hex in flow details, including options; it does not retain or display payload bytes, decode SSH messages, or decrypt traffic. Header records use the existing bounded per-flow decode history. Researcher-supplied HTTP and protocol extensions require `tainted_extensions = true` plus the external-plugin acknowledgment; native extension code is trusted, in-process and not sandboxed. `show_raw_flows` and ordinary built-in simplified summaries do not require either acknowledgment. When a recognized service has a cleartext or unauthenticated risk, the flow detail pane presents a bounded security advisory separately from decoded protocol summaries. Examples include HTTP, DNS, Telnet, NTP, ICMP, SNMPv1/v2c, and RADIUS. Advisories describe protocol or service risks, not the security of every deployment.
+`show_raw_flows = true` adds bounded metadata flows for protocols without a built-in summary; it does not display packet bytes. The decoder-mode keys are `icmp`, `igmp`, `tcp`, `http`, `dns`, `tls`, `tacacs`, `syslog`, `udp`, `dhcp4`, `snmp`, `ntp`, `quic`, `rtp`, `rtcp`, `radius`, `vrrp`, `telnet`, and `ssh`. Decoder keys accept `simplified` or `raw` for the currently dispatched modules. Raw modes, packet/header hex, CVE request inspection and payload display all use the single decode acknowledgment above. Modes default to `simplified` and are selected at runtime through config. For TCP/22, `ssh = raw` displays validated IPv4 and TCP header bytes as hex in flow details, including options; it does not retain or display payload bytes, decode SSH messages, or decrypt traffic. Header records use the existing bounded per-flow decode history. Researcher-supplied HTTP and protocol extensions require `tainted_extensions = true` plus the external-plugin acknowledgment; native extension code is trusted, in-process and not sandboxed. `show_raw_flows` and ordinary built-in simplified summaries do not require either acknowledgment. When a recognized service has a cleartext or unauthenticated risk, the flow detail pane presents a bounded security advisory separately from decoded protocol summaries. Examples include HTTP, DNS, Telnet, NTP, ICMP, SNMPv1/v2c, and RADIUS. Advisories describe protocol or service risks, not the security of every deployment.
+
+For TCP/22, the `ssh = raw` mode retains only bounded IPv4 and TCP header bytes for a header-only flow detail view. It does not retain or display SSH payload bytes, decode SSH banners/key exchange, infer usernames or credentials, or attempt encryption/decryption.
 
 For TCP/23, the simplified Telnet summary decodes packet-local IAC commands, WILL/WONT/DO/DONT negotiations, recognized option names, and subnegotiation option/length. It omits login text and all subnegotiation values, which may contain credentials, terminal identifiers, or environment data. It does not reassemble TCP streams; split Telnet commands are marked incomplete or may require later packets to interpret.
 

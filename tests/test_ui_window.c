@@ -284,6 +284,20 @@ static void test_configured_priority_flows_are_red_and_sorted_by_volume(void)
     assert(!sn_ui_flow_is_priority(&udp_dns, priority_ports, 3U));
 }
 
+static void test_accessibility_flow_markers(void)
+{
+    char marker[3];
+
+    sn_ui_format_flow_marker(false, false, marker, sizeof(marker));
+    assert(marker[0] == '\0');
+    sn_ui_format_flow_marker(true, false, marker, sizeof(marker));
+    assert(strcmp(marker, "P") == 0);
+    sn_ui_format_flow_marker(false, true, marker, sizeof(marker));
+    assert(strcmp(marker, "L") == 0);
+    sn_ui_format_flow_marker(true, true, marker, sizeof(marker));
+    assert(strcmp(marker, "PL") == 0);
+}
+
 static void test_detail_navigation_and_dismissal(void)
 {
     assert(sn_ui_detail_navigation_direction(259, 259, 258) == -1);
@@ -311,6 +325,7 @@ int main(void)
     test_hidden_protocols_yield_to_explicit_selection();
     test_configured_priority_flows_are_red_and_sorted_by_volume();
     test_detail_navigation_and_dismissal();
+    test_accessibility_flow_markers();
     puts("ui window tests passed");
     return 0;
 }
