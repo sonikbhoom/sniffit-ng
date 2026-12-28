@@ -9,6 +9,7 @@
 struct flow_key {
     uint8_t protocol;
     bool dns_session;
+    bool tls_session;
     bool icmp_echo_session;
     struct sn_flow_endpoint endpoints[2];
     unsigned int direction;
@@ -49,6 +50,7 @@ static bool flow_matches(const struct sn_flow *flow, const struct flow_key *key)
 {
     return flow->active && flow->protocol == key->protocol &&
            flow->dns_session == key->dns_session &&
+           flow->tls_session == key->tls_session &&
            flow->icmp_echo_session == key->icmp_echo_session &&
            compare_endpoints(&flow->endpoints[0], &key->endpoints[0]) == 0 &&
            compare_endpoints(&flow->endpoints[1], &key->endpoints[1]) == 0;
@@ -90,6 +92,8 @@ static enum sn_flow_update_result make_flow_key(
            sizeof(key->endpoints[1].ipv4));
     key->dns_session = packet->protocol == 17U &&
                        (source_port == 53U || destination_port == 53U);
+    key->tls_session = packet->protocol == 6U &&
+                       (source_port == 443U || destination_port == 443U);
     key->icmp_echo_session = table != NULL && table->local_ipv4_known &&
                              packet->protocol == 1U &&
                              ((packet->icmp_type == 8U &&
@@ -107,6 +111,9 @@ static enum sn_flow_update_result make_flow_key(
     if (key->dns_session) {
         key->endpoints[0].port = source_port == 53U ? 53U : 0U;
         key->endpoints[1].port = destination_port == 53U ? 53U : 0U;
+    } else if (key->tls_session) {
+        key->endpoints[0].port = source_port == 443U ? 443U : 0U;
+        key->endpoints[1].port = destination_port == 443U ? 443U : 0U;
     } else {
         key->endpoints[0].port = source_port;
         key->endpoints[1].port = destination_port;
@@ -162,7 +169,7 @@ static void copy_decode_summary(char *output,
 
 static size_t decode_history_capacity(const struct sn_flow *flow)
 {
-    return (flow->dns_session || flow->icmp_echo_session) ?
+    return (flow->dns_session || flow->tls_session || flow->icmp_echo_session) ?
                SN_FLOW_DECODE_HISTORY_CAPACITY : SN_FLOW_DEFAULT_DECODE_HISTORY_CAPACITY;
 }
 
@@ -267,8 +274,12 @@ enum sn_flow_update_result sn_flow_table_update_ipv6(
     }
 
     key.protocol = packet->next_header;
-    key.endpoints[0].port = packet->source_port;
-    key.endpoints[1].port = packet->destination_port;
+    key.tls_session = packet->next_header == 6U &&
+                      (packet->source_port == 443U || packet->destination_port == 443U);
+    key.endpoints[0].port = key.tls_session && packet->source_port != 443U ?
+                            0U : packet->source_port;
+    key.endpoints[1].port = key.tls_session && packet->destination_port != 443U ?
+                            0U : packet->destination_port;
     key.endpoints[0].address_family = SN_ADDRESS_FAMILY_IPV6;
     key.endpoints[1].address_family = SN_ADDRESS_FAMILY_IPV6;
     memcpy(key.endpoints[0].ipv6, packet->source_ipv6,
@@ -286,8 +297,13 @@ enum sn_flow_update_result sn_flow_table_update_ipv6(
     for (size_t index = 0U; index < SN_FLOW_TABLE_CAPACITY; ++index) {
         struct sn_flow *entry = &table->entries[index];
 
+        uint64_t idle_timeout_ns = table->idle_timeout_ns;
+        if ((entry->dns_session || entry->tls_session || entry->icmp_echo_session) &&
+            idle_timeout_ns < SN_FLOW_DNS_IDLE_TIMEOUT_NS) {
+            idle_timeout_ns = SN_FLOW_DNS_IDLE_TIMEOUT_NS;
+        }
         if (entry->active && timestamp_ns >= entry->last_seen_ns &&
-            timestamp_ns - entry->last_seen_ns >= table->idle_timeout_ns) {
+            timestamp_ns - entry->last_seen_ns >= idle_timeout_ns) {
             entry->active = false;
         }
         if (flow_matches(entry, &key)) {
@@ -312,6 +328,8 @@ enum sn_flow_update_result sn_flow_table_update_ipv6(
     if (creating) {
         *slot = (struct sn_flow){0};
         slot->active = true;
+        slot->dns_session = key.dns_session;
+        slot->tls_session = key.tls_session;
         slot->protocol = key.protocol;
         slot->endpoints[0] = key.endpoints[0];
         slot->endpoints[1] = key.endpoints[1];
@@ -434,7 +452,7 @@ enum sn_flow_update_result sn_flow_table_update(
         struct sn_flow *entry = &table->entries[index];
         uint64_t idle_timeout_ns = table->idle_timeout_ns;
 
-        if ((entry->dns_session || entry->icmp_echo_session) &&
+        if ((entry->dns_session || entry->tls_session || entry->icmp_echo_session) &&
             idle_timeout_ns < SN_FLOW_DNS_IDLE_TIMEOUT_NS) {
             idle_timeout_ns = SN_FLOW_DNS_IDLE_TIMEOUT_NS;
         }
@@ -468,6 +486,7 @@ enum sn_flow_update_result sn_flow_table_update(
         *slot = (struct sn_flow){0};
         slot->active = true;
         slot->dns_session = key.dns_session;
+        slot->tls_session = key.tls_session;
         slot->icmp_echo_session = key.icmp_echo_session;
         slot->tcp_syn_only_no_payload = packet_is_header_only_tcp_syn(packet);
         slot->protocol = key.protocol;

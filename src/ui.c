@@ -120,7 +120,7 @@ static const char *flow_port_text(const struct sn_flow *flow,
                                   size_t endpoint_index,
                                   char buffer[6])
 {
-    if ((flow->dns_session || flow->icmp_echo_session) &&
+    if ((flow->dns_session || flow->tls_session || flow->icmp_echo_session) &&
         flow->endpoints[endpoint_index].port == 0U) {
         return "*";
     }
@@ -1281,7 +1281,8 @@ static void draw_detail_contents(struct ui_detail_context *context,
                             " | FULL HEX" : "");
     } else {
         (void)mvwprintw(panel, 1, 2, "%s%s flow%s", protocol_name(flow->protocol),
-                        flow->dns_session ? " DNS" : "",
+                        flow->dns_session ? " DNS" :
+                        flow->tls_session ? " TLS" : "",
                         flow->tcp_syn_only_no_payload ?
                             " | SYN ONLY / NO PAYLOAD" :
                         sn_monitor_flow_has_hex_view(context->monitor, flow) ?
