@@ -496,6 +496,61 @@ static void test_ipv6_icmpv6_and_ndp_metadata(void)
     assert(sn_packet_parse_ipv6(packet, 43U, &view) == SN_PACKET_TRUNCATED);
 }
 
+static void test_non_ip_ethernet_protocol_classification(void)
+{
+    uint8_t frame[64U] = {0};
+    struct sn_ethernet_packet_view view;
+
+    memset(frame, 0, sizeof(frame));
+    frame[0] = 0x01U;
+    frame[6] = 0x02U;
+    write_be16(frame + 12U, 0x88ccU);
+    assert(sn_packet_parse_link_non_ip(frame, 24U, SN_PACKET_LINK_ETHERNET,
+                                       &view) == SN_PACKET_OK);
+    assert(view.protocol == SN_NON_IP_LLDP && view.ethertype == 0x88ccU);
+    assert(view.source_mac[0] == 0x02U && view.destination_mac[0] == 0x01U);
+
+    write_be16(frame + 12U, 0x8809U);
+    frame[14] = 1U;
+    assert(sn_packet_parse_link_non_ip(frame, 24U, SN_PACKET_LINK_ETHERNET,
+                                       &view) == SN_PACKET_OK);
+    assert(view.protocol == SN_NON_IP_LACP);
+
+    write_be16(frame + 12U, 0x8100U);
+    write_be16(frame + 16U, 0x88ccU);
+    assert(sn_packet_parse_link_non_ip(frame, 24U, SN_PACKET_LINK_ETHERNET,
+                                       &view) == SN_PACKET_OK);
+    assert(view.protocol == SN_NON_IP_LLDP && view.vlan_depth == 1U);
+
+    write_be16(frame + 12U, 0x0026U);
+    frame[14] = 0x42U;
+    frame[15] = 0x42U;
+    frame[16] = 0x03U;
+    frame[17] = 0U;
+    frame[18] = 0U;
+    frame[19] = 2U;
+    assert(sn_packet_parse_link_non_ip(frame, 24U, SN_PACKET_LINK_ETHERNET,
+                                       &view) == SN_PACKET_OK);
+    assert(view.protocol == SN_NON_IP_RSTP);
+
+    write_be16(frame + 12U, 0x2000U);
+    frame[14] = 0xaaU;
+    frame[15] = 0xaaU;
+    frame[16] = 0x03U;
+    frame[17] = 0U;
+    frame[18] = 0U;
+    frame[19] = 0x0cU;
+    write_be16(frame + 20U, 0x2000U);
+    assert(sn_packet_parse_link_non_ip(frame, 22U, SN_PACKET_LINK_ETHERNET,
+                                       &view) == SN_PACKET_OK);
+    assert(view.protocol == SN_NON_IP_CDP);
+
+    assert(sn_packet_parse_link_non_ip(frame, 13U, SN_PACKET_LINK_ETHERNET,
+                                       &view) == SN_PACKET_TRUNCATED);
+    assert(sn_packet_parse_link_non_ip(frame, sizeof(frame), (enum sn_packet_link_type)99,
+                                       &view) == SN_PACKET_UNSUPPORTED);
+}
+
 static void test_ipv6_link_headers(void)
 {
     uint8_t ethernet[64U] = {0};
@@ -563,6 +618,7 @@ int main(void)
     test_ipv6_base_header();
     test_ipv6_extension_headers();
     test_ipv6_icmpv6_and_ndp_metadata();
+    test_non_ip_ethernet_protocol_classification();
     test_ipv6_link_headers();
     puts("packet parser tests passed");
     return 0;

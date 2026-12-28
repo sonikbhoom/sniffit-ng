@@ -12,7 +12,45 @@
 static void write_be16(uint8_t *bytes, uint16_t value)
 {
     bytes[0] = (uint8_t)(value >> 8);
-    bytes[1] = (uint8_t)value;
+    bytes[1] = (uint8_t)(value & 0xffU);
+}
+
+static void fuzz_structured_ipv6_frame(const uint8_t *input,
+                                       size_t input_size,
+                                       enum sn_packet_link_type link_type)
+{
+    uint8_t frame[FUZZ_FRAME_CAPACITY] = {0};
+    struct sn_ipv6_packet_view view;
+    size_t link_header_length = link_type == SN_PACKET_LINK_ETHERNET ?
+        ETHERNET_HEADER_LENGTH : SLL_HEADER_LENGTH;
+    size_t payload_length = input_size % 96U;
+    size_t frame_length = link_header_length + 40U + payload_length;
+    uint8_t *ip;
+
+    if (frame_length > sizeof(frame)) {
+        return;
+    }
+    if (link_type == SN_PACKET_LINK_ETHERNET) {
+        write_be16(frame + 12U, 0x86ddU);
+    } else {
+        write_be16(frame + 14U, 0x86ddU);
+    }
+    ip = frame + link_header_length;
+    ip[0] = 0x60U;
+    write_be16(ip + 4U, (uint16_t)payload_length);
+    ip[6] = input_size > 0U ? input[0] : 17U;
+    ip[7] = 64U;
+    if (input_size >= 16U) {
+        memcpy(ip + 8U, input, 16U);
+    }
+    if (input_size >= 17U) {
+        memcpy(ip + 24U, input + 1U, 16U);
+    }
+    if (payload_length > 0U) {
+        memcpy(ip + 40U, input, payload_length);
+    }
+
+    (void)sn_packet_parse_link_ipv6(frame, frame_length, link_type, &view);
 }
 
 static void fuzz_structured_frame(const uint8_t *input,
@@ -85,10 +123,15 @@ static void fuzz_structured_frame(const uint8_t *input,
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     struct sn_packet_view view;
+    struct sn_ipv6_packet_view ipv6_view;
     static const uint8_t protocols[] = {6U, 17U, 1U, 2U, 112U, 47U};
 
     (void)sn_packet_parse_link_ipv4(data, size, SN_PACKET_LINK_ETHERNET, &view);
     (void)sn_packet_parse_link_ipv4(data, size, SN_PACKET_LINK_LINUX_SLL, &view);
+    (void)sn_packet_parse_link_ipv6(data, size, SN_PACKET_LINK_ETHERNET, &ipv6_view);
+    (void)sn_packet_parse_link_ipv6(data, size, SN_PACKET_LINK_LINUX_SLL, &ipv6_view);
+    fuzz_structured_ipv6_frame(data, size, SN_PACKET_LINK_ETHERNET);
+    fuzz_structured_ipv6_frame(data, size, SN_PACKET_LINK_LINUX_SLL);
     for (size_t index = 0U; index < sizeof(protocols); ++index) {
         fuzz_structured_frame(data, size, SN_PACKET_LINK_ETHERNET, protocols[index]);
         fuzz_structured_frame(data, size, SN_PACKET_LINK_LINUX_SLL, protocols[index]);

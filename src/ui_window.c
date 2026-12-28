@@ -4,7 +4,25 @@
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
+
+void sn_ui_format_flow_marker(bool priority, bool local,
+                             char *output, size_t capacity)
+{
+    if (output == NULL || capacity == 0U) {
+        return;
+    }
+    if (priority && local) {
+        (void)snprintf(output, capacity, "PL");
+    } else if (priority) {
+        (void)snprintf(output, capacity, "P");
+    } else if (local) {
+        (void)snprintf(output, capacity, "L");
+    } else {
+        output[0] = '\0';
+    }
+}
 
 size_t sn_ui_window_start(size_t item_count,
                           size_t selected,

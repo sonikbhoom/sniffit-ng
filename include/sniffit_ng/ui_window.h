@@ -41,6 +41,7 @@ size_t sn_ui_window_start(size_t item_count,
                           size_t current_start);
 
 void sn_ui_sort_flows(const struct sn_flow **flows, size_t flow_count);
+void sn_ui_format_flow_marker(bool priority, bool local, char *output, size_t capacity);
 bool sn_ui_flow_is_priority(const struct sn_flow *flow,
                     const struct sn_ui_priority_port *priority_ports,
                     size_t priority_count);

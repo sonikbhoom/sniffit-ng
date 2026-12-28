@@ -41,7 +41,7 @@ cve_detection_log =
 # to ifconfig.io when live capture starts.
 resolve_external_addr = false
 
-# Show bounded IPv4 metadata when no built-in simple decoder exists.
+# Show bounded metadata when no built-in simple decoder exists.
 show_raw_flows = false
 
 # Priority matches are always red and sorted first, then by total observed bytes.
