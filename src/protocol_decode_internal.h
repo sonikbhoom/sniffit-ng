@@ -34,6 +34,10 @@ bool sn_decode_ssh_metadata(const uint8_t *bytes,
                             size_t length,
                             char *output,
                             size_t output_capacity);
+bool sn_decode_ssh_kexinit(const uint8_t *bytes,
+                           size_t length,
+                           char *output,
+                           size_t output_capacity);
 bool sn_decode_http(const uint8_t *bytes,
                     size_t length,
                     char *output,
@@ -121,6 +125,22 @@ bool sn_decode_ripng(const uint8_t *bytes,
                      size_t length,
                      char *output,
                      size_t output_capacity);
+bool sn_decode_rip(const uint8_t *bytes,
+                   size_t length,
+                   char *output,
+                   size_t output_capacity);
+bool sn_decode_isis(const uint8_t *bytes,
+                    size_t length,
+                    char *output,
+                    size_t output_capacity);
+bool sn_decode_hsrp(const uint8_t *bytes,
+                    size_t length,
+                    char *output,
+                    size_t output_capacity);
+bool sn_decode_glbp(const uint8_t *bytes,
+                    size_t length,
+                    char *output,
+                    size_t output_capacity);
 bool sn_decode_ndp(const uint8_t *bytes,
                    size_t length,
                    char *output,

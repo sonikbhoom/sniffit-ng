@@ -73,6 +73,14 @@ static void test_partial_display_row_uses_decimal_offset(void)
     assert(strchr(line, '|') - line == strchr(late_line, '|') - late_line);
 }
 
+static void test_row_width_tracks_pane_width(void)
+{
+    assert(sn_icmp_format_payload_row_bytes(100) == 12U);
+    assert(sn_icmp_format_payload_row_bytes(52) == 8U);
+    assert(sn_icmp_format_payload_row_bytes(28) == 4U);
+    assert(sn_icmp_format_payload_row_bytes(10) == 2U);
+}
+
 static void test_invalid_arguments_fail_without_writing_past_buffers(void)
 {
     char hex[2] = {'x', 'x'};
@@ -90,6 +98,7 @@ int main(void)
     test_rows_are_capped_at_twelve_bytes();
     test_display_row_combines_three_groups_and_ascii();
     test_partial_display_row_uses_decimal_offset();
+    test_row_width_tracks_pane_width();
     test_invalid_arguments_fail_without_writing_past_buffers();
     puts("ICMP payload view tests passed");
     return 0;

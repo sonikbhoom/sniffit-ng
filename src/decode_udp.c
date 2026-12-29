@@ -35,6 +35,30 @@ bool sn_decode_udp(const struct sn_packet_view *packet,
         return false;
     }
     application[0] = '\0';
+    if ((source_port == 1985U || destination_port == 1985U) &&
+        sn_decode_hsrp(packet->payload, packet->payload_length,
+                       application, sizeof(application))) {
+        return sn_decode_result_fits(snprintf(output, output_capacity,
+                        "UDP %u->%u len=%u payload=%zu; %s",
+                        source_port, destination_port, datagram_length,
+                        packet->payload_length, application), output_capacity);
+    }
+    if ((source_port == 3222U || destination_port == 3222U) &&
+        sn_decode_glbp(packet->payload, packet->payload_length,
+                       application, sizeof(application))) {
+        return sn_decode_result_fits(snprintf(output, output_capacity,
+                        "UDP %u->%u len=%u payload=%zu; %s",
+                        source_port, destination_port, datagram_length,
+                        packet->payload_length, application), output_capacity);
+    }
+    if ((source_port == 520U || destination_port == 520U) &&
+        sn_decode_rip(packet->payload, packet->payload_length,
+                      application, sizeof(application))) {
+        return sn_decode_result_fits(snprintf(output, output_capacity,
+                        "UDP %u->%u len=%u payload=%zu; %s",
+                        source_port, destination_port, datagram_length,
+                        packet->payload_length, application), output_capacity);
+    }
     if ((source_port == 1900U || destination_port == 1900U) && !packet->more_fragments &&
         sn_decode_ssdp(packet->payload, packet->payload_length, output, output_capacity)) {
         return true;

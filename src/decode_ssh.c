@@ -105,6 +105,70 @@ bool sn_decode_ssh_metadata(const uint8_t *bytes,
     return false;
 }
 
+bool sn_decode_ssh_kexinit(const uint8_t *bytes,
+                          size_t length,
+                          char *output,
+                          size_t output_capacity)
+{
+    uint32_t packet_length;
+    uint8_t padding_length;
+    size_t cursor;
+
+    if (output == NULL || output_capacity == 0U) {
+        return false;
+    }
+    output[0] = '\0';
+    if (bytes == NULL || length < 22U) {
+        return false;
+    }
+    packet_length = read_be32(bytes);
+    padding_length = bytes[4];
+    if (packet_length < 17U || packet_length > length - 4U ||
+        padding_length >= packet_length ||
+        bytes[5] != 20U) {
+        return false;
+    }
+
+    cursor = 22U;
+    char kex[96] = {0};
+    char hostkey[96] = {0};
+    for (size_t list_index = 0U; list_index < 10U; ++list_index) {
+        uint32_t name_length;
+        size_t copy_length;
+
+        if (length - cursor < 4U) {
+            return false;
+        }
+        name_length = read_be32(bytes + cursor);
+        cursor += 4U;
+        if (name_length > length - cursor || name_length > 255U) {
+            return false;
+        }
+        char *target = list_index == 0U ? kex :
+                       list_index == 1U ? hostkey : NULL;
+        if (target != NULL) {
+            copy_length = name_length < 95U ? name_length : 95U;
+            for (size_t index = 0U; index < copy_length; ++index) {
+                unsigned char character = bytes[cursor + index];
+                if (character < 0x21U || character > 0x7eU) {
+                    if (character != ',' ) {
+                        return false;
+                    }
+                }
+                target[index] = (char)character;
+            }
+            target[copy_length] = '\0';
+        }
+        cursor += name_length;
+    }
+
+    if (kex[0] == '\0' || hostkey[0] == '\0') {
+        return false;
+    }
+    return sn_decode_result_fits(snprintf(output, output_capacity,
+        "SSH KEXINIT kex=%s hostkey=%s", kex, hostkey), output_capacity);
+}
+
 bool sn_decode_ssh_raw_headers(const struct sn_packet_view *packet,
                                char *output,
                                size_t output_capacity)

@@ -21,11 +21,13 @@ struct sn_ui_flow_filter {
     bool destination_ip_enabled;
     bool source_port_enabled;
     bool destination_port_enabled;
+    bool focus_enabled;
     bool protocol_enabled;
     uint8_t source_ip[4];
     uint8_t destination_ip[4];
     uint16_t source_port;
     uint16_t destination_port;
+    struct sn_flow_endpoint focus_endpoints[2];
     uint8_t protocol;
     uint16_t protocol_port_first;
     uint16_t protocol_port_last;
@@ -49,6 +51,13 @@ void sn_ui_sort_flows_by_priority(const struct sn_flow **flows,
                         size_t flow_count,
                         const struct sn_ui_priority_port *priority_ports,
                         size_t priority_count);
+void sn_ui_sort_flows_by_priority_and_recency(
+                        const struct sn_flow **flows,
+                        size_t flow_count,
+                        const struct sn_ui_priority_port *priority_ports,
+                        size_t priority_count,
+                        uint64_t now_ns,
+                        uint64_t recent_window_ns);
 const char *sn_ui_port_service_name(uint8_t protocol, uint16_t port);
 bool sn_ui_resolve_service_name(uint8_t protocol, uint16_t port, char *name, size_t capacity);
 bool sn_ui_flow_matches(const struct sn_flow *flow,

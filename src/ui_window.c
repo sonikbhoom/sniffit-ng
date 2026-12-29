@@ -164,6 +164,61 @@ void sn_ui_sort_flows_by_priority(const struct sn_flow **flows,
     }
 }
 
+void sn_ui_sort_flows_by_priority_and_recency(
+    const struct sn_flow **flows,
+    size_t flow_count,
+    const struct sn_ui_priority_port *priority_ports,
+    size_t priority_count,
+    uint64_t now_ns,
+    uint64_t recent_window_ns)
+{
+    if (flows == NULL || flow_count < 2U) {
+        return;
+    }
+    for (size_t index = 1U; index < flow_count; ++index) {
+        const struct sn_flow *current = flows[index];
+        bool current_priority = sn_ui_flow_is_priority(current, priority_ports, priority_count);
+        bool current_recent = now_ns >= current->last_seen_ns &&
+                              now_ns - current->last_seen_ns <= recent_window_ns;
+        size_t insertion = index;
+
+        while (insertion > 0U) {
+            const struct sn_flow *previous = flows[insertion - 1U];
+            bool previous_priority = sn_ui_flow_is_priority(previous, priority_ports, priority_count);
+            bool previous_recent = now_ns >= previous->last_seen_ns &&
+                                   now_ns - previous->last_seen_ns <= recent_window_ns;
+            uint64_t current_bytes = flow_total_bytes(current);
+            uint64_t previous_bytes = flow_total_bytes(previous);
+            bool precedes;
+
+            if (current_priority != previous_priority) {
+                precedes = current_priority;
+            } else if (current_priority) {
+                precedes = current_bytes != previous_bytes ?
+                    current_bytes > previous_bytes :
+                    compare_flows(current, previous) < 0;
+            } else if (current_recent != previous_recent) {
+                precedes = current_recent;
+            } else if (current_recent) {
+                precedes = previous->last_seen_ns < current->last_seen_ns ||
+                    (previous->last_seen_ns == current->last_seen_ns &&
+                     compare_flows(current, previous) < 0);
+            } else if (current_bytes != previous_bytes) {
+                precedes = current_bytes > previous_bytes;
+            } else {
+                precedes = compare_flows(current, previous) < 0;
+            }
+
+            if (!precedes) {
+                break;
+            }
+            flows[insertion] = previous;
+            --insertion;
+        }
+        flows[insertion] = current;
+    }
+}
+
 const char *sn_ui_port_service_name(uint8_t protocol, uint16_t port)
 {
     if (protocol == 6U) {
@@ -296,6 +351,33 @@ bool sn_ui_flow_matches(const struct sn_flow *flow,
 {
     if (flow == NULL || filter == NULL) {
         return false;
+    }
+    if (filter->focus_enabled) {
+        bool exact_pair = flow->protocol == filter->protocol;
+        bool forward = exact_pair;
+        bool reverse = exact_pair;
+        if (exact_pair) {
+            forward = flow->endpoints[0].address_family == SN_ADDRESS_FAMILY_IPV4 &&
+                      flow->endpoints[1].address_family == SN_ADDRESS_FAMILY_IPV4 &&
+                      filter->focus_endpoints[0].address_family == SN_ADDRESS_FAMILY_IPV4 &&
+                      filter->focus_endpoints[1].address_family == SN_ADDRESS_FAMILY_IPV4 &&
+                      memcmp(flow->endpoints[0].ipv4, filter->focus_endpoints[0].ipv4, 4U) == 0 &&
+                      flow->endpoints[0].port == filter->focus_endpoints[0].port &&
+                      memcmp(flow->endpoints[1].ipv4, filter->focus_endpoints[1].ipv4, 4U) == 0 &&
+                      flow->endpoints[1].port == filter->focus_endpoints[1].port;
+            reverse = flow->endpoints[0].address_family == SN_ADDRESS_FAMILY_IPV4 &&
+                      flow->endpoints[1].address_family == SN_ADDRESS_FAMILY_IPV4 &&
+                      filter->focus_endpoints[0].address_family == SN_ADDRESS_FAMILY_IPV4 &&
+                      filter->focus_endpoints[1].address_family == SN_ADDRESS_FAMILY_IPV4 &&
+                      memcmp(flow->endpoints[0].ipv4, filter->focus_endpoints[1].ipv4, 4U) == 0 &&
+                      flow->endpoints[0].port == filter->focus_endpoints[1].port &&
+                      memcmp(flow->endpoints[1].ipv4, filter->focus_endpoints[0].ipv4, 4U) == 0 &&
+                      flow->endpoints[1].port == filter->focus_endpoints[0].port;
+            exact_pair = forward || reverse;
+        }
+        if (!exact_pair) {
+            return false;
+        }
     }
     if (!matches_service_profile(flow, filter->service_profile)) {
         return false;

@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include "sniffit_ng/network_info.h"
 
 #ifdef NDEBUG
@@ -5,6 +6,7 @@
 #endif
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 int main(void)
@@ -30,5 +32,12 @@ int main(void)
     (void)snprintf(info.local_ipv4, sizeof(info.local_ipv4), "8.8.8.8");
     assert(!sn_network_info_resolve_external_ipv4(&info));
     assert(info.external_ipv4[0] == '\0');
+
+    sn_network_info_init(&info, "eth0");
+    (void)snprintf(info.local_ipv4, sizeof(info.local_ipv4), "192.168.1.3");
+    assert(setenv("HTTPS_PROXY", "http://127.0.0.1:1", 1) == 0);
+    assert(!sn_network_info_resolve_external_ipv4(&info));
+    assert(info.external_ipv4[0] == '\0');
+    assert(unsetenv("HTTPS_PROXY") == 0);
     return 0;
 }

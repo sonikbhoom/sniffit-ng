@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#define DHCPV6_MAX_RELAY_DEPTH 4U
+
 static uint16_t read_be16(const uint8_t *bytes)
 {
     return (uint16_t)(((uint16_t)bytes[0] << 8) | (uint16_t)bytes[1]);
@@ -71,9 +73,13 @@ bool sn_decode_dhcp6(const uint8_t *bytes,
         if (cursor != length) {
             return false;
         }
+        if (bytes[1] >= DHCPV6_MAX_RELAY_DEPTH) {
+            return false;
+        }
         return sn_decode_result_fits(snprintf(output, output_capacity,
-            "DHCPv6 %s hop=%u link=16-byte relay-options=%zu",
-            message_type_name(message_type), bytes[1], option_count),
+            "DHCPv6 %s hop=%u relay-depth=%u link=16-byte relay-options=%zu",
+            message_type_name(message_type), bytes[1], (unsigned)bytes[1] + 1U,
+            option_count),
             output_capacity);
     }
 

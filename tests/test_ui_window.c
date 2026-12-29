@@ -298,6 +298,28 @@ static void test_configured_priority_flows_are_red_and_sorted_by_volume(void)
     assert(!sn_ui_flow_is_priority(&udp_dns, priority_ports, 3U));
 }
 
+static void test_recent_flows_rank_between_priority_and_ordinary(void)
+{
+    struct sn_flow priority = {0};
+    struct sn_flow recent = {0};
+    struct sn_flow ordinary = {0};
+    struct sn_ui_priority_port priority_ports[] = {{.protocol = 6U, .port = 22U}};
+    const struct sn_flow *flows[3];
+
+    priority.protocol = 6U; priority.endpoints[1].port = 22U;
+    priority.last_seen_ns = 900U;
+    recent.protocol = 17U; recent.last_seen_ns = 950U; recent.bytes[0] = 1U;
+    ordinary.protocol = 17U; ordinary.last_seen_ns = 100U; ordinary.bytes[0] = 100U;
+
+    flows[0] = &ordinary;
+    flows[1] = &recent;
+    flows[2] = &priority;
+    sn_ui_sort_flows_by_priority_and_recency(flows, 3U, priority_ports, 1U, 1000U, 100U);
+    assert(flows[0] == &priority);
+    assert(flows[1] == &recent);
+    assert(flows[2] == &ordinary);
+}
+
 static void test_accessibility_flow_markers(void)
 {
     char marker[3];
@@ -310,6 +332,35 @@ static void test_accessibility_flow_markers(void)
     assert(strcmp(marker, "L") == 0);
     sn_ui_format_flow_marker(true, true, marker, sizeof(marker));
     assert(strcmp(marker, "PL") == 0);
+}
+
+static void test_focus_filter_matches_selected_endpoint_pair(void)
+{
+    struct sn_flow flow = {.protocol = 6U,
+                           .endpoints = {
+                               {.address_family = SN_ADDRESS_FAMILY_IPV4,
+                                .ipv4 = {10U, 0U, 0U, 1U}, .port = 40000U},
+                               {.address_family = SN_ADDRESS_FAMILY_IPV4,
+                                .ipv4 = {10U, 0U, 0U, 2U}, .port = 22U}}};
+    struct sn_ui_flow_filter filter = {.service_profile = SN_UI_SERVICE_GENERAL,
+                                       .show_all_protocols = true,
+                                       .focus_enabled = true,
+                                       .protocol = 6U,
+                                       .focus_endpoints = {
+                                           {.address_family = SN_ADDRESS_FAMILY_IPV4,
+                                            .ipv4 = {10U, 0U, 0U, 1U}, .port = 40000U},
+                                           {.address_family = SN_ADDRESS_FAMILY_IPV4,
+                                            .ipv4 = {10U, 0U, 0U, 2U}, .port = 22U}}};
+
+    assert(sn_ui_flow_matches(&flow, &filter));
+
+    struct sn_flow reverse = flow;
+    reverse.endpoints[0] = flow.endpoints[1];
+    reverse.endpoints[1] = flow.endpoints[0];
+    assert(sn_ui_flow_matches(&reverse, &filter));
+
+    filter.focus_endpoints[1].port = 23U;
+    assert(!sn_ui_flow_matches(&flow, &filter));
 }
 
 static void test_detail_navigation_and_dismissal(void)
@@ -339,7 +390,9 @@ int main(void)
     test_flow_filter_direction_semantics();
     test_hidden_protocols_yield_to_explicit_selection();
     test_configured_priority_flows_are_red_and_sorted_by_volume();
+    test_recent_flows_rank_between_priority_and_ordinary();
     test_detail_navigation_and_dismissal();
+    test_focus_filter_matches_selected_endpoint_pair();
     test_accessibility_flow_markers();
     puts("ui window tests passed");
     return 0;

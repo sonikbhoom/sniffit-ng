@@ -24,7 +24,8 @@ enum sn_non_ip_protocol {
     SN_NON_IP_STP,
     SN_NON_IP_RSTP,
     SN_NON_IP_LACP,
-    SN_NON_IP_CDP
+    SN_NON_IP_CDP,
+    SN_NON_IP_ISIS
 };
 
 struct sn_ethernet_packet_view {

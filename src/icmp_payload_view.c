@@ -4,6 +4,20 @@
 #include <stdio.h>
 #include <string.h>
 
+size_t sn_icmp_format_payload_row_bytes(int pane_width)
+{
+    if (pane_width >= 76) {
+        return SN_ICMP_DISPLAY_ROW_BYTES;
+    }
+    if (pane_width >= 52) {
+        return 8U;
+    }
+    if (pane_width >= 28) {
+        return 4U;
+    }
+    return 2U;
+}
+
 size_t sn_icmp_format_payload_row(const uint8_t *payload,
                                   size_t payload_length,
                                   char *hex_output,
