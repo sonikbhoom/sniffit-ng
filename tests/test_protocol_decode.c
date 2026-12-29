@@ -1491,11 +1491,44 @@ static void test_ripng_decoder(void)
     assert(!sn_decode_ripng(ripng, 23U, output, sizeof(output)));
 }
 
+static void test_stp_rstp_decoders(void)
+{
+    uint8_t bpdu[36] = {0};
+    char output[256];
+
+    bpdu[0] = 0U;
+    bpdu[1] = 0U;
+    bpdu[2] = 0U;
+    bpdu[3] = 0U;
+    bpdu[4] = 0x3eU;
+    bpdu[5] = 0x80U;
+    bpdu[6] = 0U;
+    bpdu[7] = 0U;
+    bpdu[13] = 0U;
+    bpdu[14] = 0U;
+    bpdu[15] = 0U;
+    bpdu[16] = 0x64U;
+    bpdu[21] = 0x80U;
+    bpdu[22] = 1U;
+    assert(sn_decode_stp(bpdu, sizeof(bpdu), output, sizeof(output)));
+    assert(strstr(output, "STP BPDU flags=0x3e") != NULL);
+
+    bpdu[2] = 2U;
+    bpdu[3] = 2U;
+    assert(sn_decode_rstp(bpdu, sizeof(bpdu), output, sizeof(output)));
+    assert(strstr(output, "RSTP BPDU flags=0x3e") != NULL);
+
+    bpdu[0] = 1U;
+    assert(!sn_decode_stp(bpdu, sizeof(bpdu), output, sizeof(output)));
+    assert(!sn_decode_rstp(bpdu, sizeof(bpdu), output, sizeof(output)));
+    assert(!sn_decode_stp(bpdu, 34U, output, sizeof(output)));
+}
+
 static void test_protocol_placeholders_are_inert(void)
 {
     typedef bool (*placeholder_decoder)(const uint8_t *, size_t, char *, size_t);
     static const placeholder_decoder decoders[] = {
-        sn_decode_lldp, sn_decode_cdp, sn_decode_stp, sn_decode_rstp,
+        sn_decode_lldp, sn_decode_cdp,
         sn_decode_lacp, sn_decode_isis,
         sn_decode_rip, sn_decode_hsrp, sn_decode_glbp, sn_decode_mpls,
         sn_decode_ipip, sn_decode_vxlan, sn_decode_geneve
@@ -1570,6 +1603,7 @@ int main(void)
     test_dhcp6_decoder();
     test_ospf3_decoder();
     test_ripng_decoder();
+    test_stp_rstp_decoders();
     test_protocol_placeholders_are_inert();
     puts("protocol decoder tests passed");
     return 0;

@@ -109,6 +109,14 @@ bool sn_decode_icmpv6(const uint8_t *bytes,
                       size_t length,
                       char *output,
                       size_t output_capacity);
+bool sn_decode_stp(const uint8_t *bytes,
+                   size_t length,
+                   char *output,
+                   size_t output_capacity);
+bool sn_decode_rstp(const uint8_t *bytes,
+                    size_t length,
+                    char *output,
+                    size_t output_capacity);
 bool sn_decode_ripng(const uint8_t *bytes,
                      size_t length,
                      char *output,

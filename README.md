@@ -17,11 +17,11 @@ ctest --test-dir build --output-on-failure
 
 ## Executive Summary
 
-Sniffit NG 0.2.4 is a lightweight terminal network monitor and packet analyzer. Watch a network interface live or open a saved capture. Sniffit groups packets into connections, shows traffic in both directions, and displays selected details about supported protocols. This can help you see whether a connection attempt received a reply and where an exchange may have stopped. It cannot prove that an application worked or determine whether traffic is malicious.
+Sniffit NG 0.2.5 is a lightweight terminal network monitor and packet analyzer. Watch a network interface live or open a saved capture. Sniffit groups packets into connections, shows traffic in both directions, and displays selected details about supported protocols. This can help you see whether a connection attempt received a reply and where an exchange may have stopped. It cannot prove that an application worked or determine whether traffic is malicious.
 
 Use Sniffit NG only on systems and networks you own or have permission to monitor. Normal display shows summaries, not packet contents. Packet recording and payload viewing are separate, opt-in features with privacy checks.
 
-Version 0.2.3 completes the bounded IPv6 foundation and adds live-aligned TCP/443 grouping, passive SSH identification metadata and compact-terminal accessibility: Ethernet, Linux cooked v1 and VLAN framing; direct TCP/UDP; extension-header classification; first-fragment metadata and bounded reassembly; packet-local ICMPv6/NDP, DHCPv6, OSPFv3 and RIPng summaries; jumbogram classification; and authorized IPv6 loopback capture verification. Production traffic, jumbogram payload assembly and deeper OSPFv3/RIPng stateful analysis still require separate evidence.
+Version 0.2.5 completes the bounded IPv6 foundation and STP/RSTP fixed-header support and adds live-aligned TCP/443 grouping, passive SSH identification metadata and compact-terminal accessibility: Ethernet, Linux cooked v1 and VLAN framing; direct TCP/UDP; extension-header classification; first-fragment metadata and bounded reassembly; packet-local ICMPv6/NDP, DHCPv6, OSPFv3 and RIPng summaries; jumbogram classification; and authorized IPv6 loopback capture verification. Production traffic, jumbogram payload assembly and deeper OSPFv3/RIPng stateful analysis still require separate evidence.
 
 ### Recent updates in 0.1.7
 
@@ -41,7 +41,7 @@ Version 0.2.3 completes the bounded IPv6 foundation and adds live-aligned TCP/44
 
 - Live capture and saved pcap files on Ethernet and Linux cooked v1 (SLL) links.
 - IPv4 and IPv6 connections, packet counts, traffic rates, address and port filters, and packet error counts.
-- Short summaries for TCP, UDP, Telnet negotiation/control, HTTP/1.x, TLS records, DNS and mDNS/DNS-SD, DHCPv4/BOOTP and DHCPv6, NTP, SNMP, Syslog, RADIUS, TACACS+, QUIC, RTP/RTCP, ICMP/ICMPv6, IGMP, VRRP, GRE outer headers, OSPFv2/OSPFv3 fixed headers, bounded RIPng route-entry metadata, and complete packet-local BGP message headers.
+- Short summaries for TCP, UDP, Telnet negotiation/control, HTTP/1.x, TLS records, DNS and mDNS/DNS-SD, DHCPv4/BOOTP and DHCPv6, NTP, SNMP, Syslog, RADIUS, TACACS+, QUIC, RTP/RTCP, ICMP/ICMPv6, IGMP, VRRP, GRE outer headers, OSPFv2/OSPFv3 fixed headers, bounded RIPng route-entry metadata, STP/RSTP fixed BPDU headers, and complete packet-local BGP message headers.
 - mDNS on UDP/5353 is decoded by default into bounded question and resource-record summaries. TXT values are printable-sanitized and capped; regular DNS/53 TXT values remain hidden. Full mDNS packet hex requires `mdns_full_decode = true` and the shared sensitive-data decode acknowledgment. Native mDNS uses link-local multicast and does not cross subnets or VLANs without a reflector or proxy. Enterprise networks commonly restrict it; where permitted or reflected, service names and TXT metadata are visible. Capture only networks you are authorized to monitor.
 - Press `5` to filter by `tcp`, `udp`, `icmp`, `igmp`, `vrrp`, `bgp`, `dhcp4`, `gre`, `ospf2`, or `all`. BGP and DHCPv4 match their transport ports; selecting them does not require each packet to contain a complete protocol message. IPv6 flows are grouped separately by family and retain family-aware endpoints and decode history.
 - A terminal view with connection details, basic source/destination filters, configurable TCP/UDP priority ports, a 40-column compact fallback, and text markers for priority/local flows.
@@ -51,7 +51,7 @@ Version 0.2.3 completes the bounded IPv6 foundation and adds live-aligned TCP/44
 - TCP/443 connections are grouped by the two IP endpoints and the HTTPS service port, independent of ephemeral client ports. The same flow can include repeated connections and reverse traffic; the wildcard client endpoint is shown as `*` and the session expires after five minutes without traffic. This is aggregation, not proof that connections share a TCP 4-tuple or that a connection remains established.
 - UDP port 1900 is labeled SSDP as a service hint. Recognized UPnP discovery searches, announcements, and replies show the message type and discovery target (`ST` or `NT`) in flow details. The monitor does not send discovery requests or fetch advertised device URLs.
 - Per-flow detail-pane security advisories for recognized cleartext or unauthenticated services, kept separate from protocol summaries.
-- Optional non-IP Ethernet classification for LLDP, STP/RSTP, LACP and CDP. This identifies bounded link-layer frames and does not claim full TLV, BPDU or neighbor-state decoding.
+- Optional non-IP Ethernet classification for LLDP, STP/RSTP, LACP and CDP. STP/RSTP fixed BPDU summaries are available; topology/election state and full LLDP/LACP TLV decoding remain open. This identifies bounded link-layer frames and does not claim full TLV, BPDU or neighbor-state decoding.
 
 These are summaries, not complete protocol decoders. IPv6 foundation support includes synthetic/offline and authorized loopback live validation; production IPv6 traffic and deeper routing state remain open. TCP is not reassembled across packets, so a message split between packets may be missed. HTTPS contents are not decrypted. Sniffit limits how many connections and details it keeps in memory. Multi-day use still needs longer testing.
 
