@@ -24,6 +24,7 @@ bool sn_decode_ndp(const uint8_t *bytes, size_t length, char *output, size_t out
 bool sn_decode_arp(const uint8_t *bytes, size_t length, char *output, size_t output_capacity);
 bool sn_decode_lldp(const uint8_t *bytes, size_t length, char *output, size_t output_capacity);
 bool sn_decode_cdp(const uint8_t *bytes, size_t length, char *output, size_t output_capacity);
+bool sn_decode_cdp(const uint8_t *bytes, size_t length, char *output, size_t output_capacity);
 bool sn_decode_stp(const uint8_t *bytes, size_t length, char *output, size_t output_capacity);
 bool sn_decode_rstp(const uint8_t *bytes, size_t length, char *output, size_t output_capacity);
 bool sn_decode_lacp(const uint8_t *bytes, size_t length, char *output, size_t output_capacity);
