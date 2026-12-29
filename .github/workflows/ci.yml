@@ -26,6 +26,27 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+  package-smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install package dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes cmake ninja-build pkg-config libpcap-dev libncurses-dev libcurl4-openssl-dev libsqlite3-dev rpm dpkg-dev file python3
+      - name: Configure unsigned release package build
+        run: cmake -S . -B build/package -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+      - name: Build unsigned RPM and DEB
+        run: cmake --build build/package --target package --parallel 2
+      - name: Verify package artifacts
+        run: |
+          set -e
+          deb_count=$(find build/package/packages -type f -name '*.deb' | wc -l)
+          rpm_count=$(find build/package/packages -type f -name '*.rpm' | wc -l)
+          test "$deb_count" -ge 1
+          test "$rpm_count" -ge 1
+          find build/package/packages -type f \( -name '*.deb' -o -name '*.rpm' \) -printf '%f %s bytes\n'
+
   packet-fuzzer-smoke:
     runs-on: ubuntu-24.04
     steps:

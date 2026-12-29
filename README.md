@@ -17,7 +17,7 @@ ctest --test-dir build --output-on-failure
 
 ## Executive Summary
 
-Sniffit NG 0.2.3 is a lightweight terminal network monitor and packet analyzer. Watch a network interface live or open a saved capture. Sniffit groups packets into connections, shows traffic in both directions, and displays selected details about supported protocols. This can help you see whether a connection attempt received a reply and where an exchange may have stopped. It cannot prove that an application worked or determine whether traffic is malicious.
+Sniffit NG 0.2.4 is a lightweight terminal network monitor and packet analyzer. Watch a network interface live or open a saved capture. Sniffit groups packets into connections, shows traffic in both directions, and displays selected details about supported protocols. This can help you see whether a connection attempt received a reply and where an exchange may have stopped. It cannot prove that an application worked or determine whether traffic is malicious.
 
 Use Sniffit NG only on systems and networks you own or have permission to monitor. Normal display shows summaries, not packet contents. Packet recording and payload viewing are separate, opt-in features with privacy checks.
 
@@ -174,7 +174,7 @@ cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 cmake --build build/release --target package
 ```
 
-Packages are written to `build/release/packages/` and include the Apache-2.0 license text. Runtime dependencies are declared/discovered by CPack; generated packages do not set file capabilities. Configure capture privilege separately after installation, and never assign `CAP_NET_RAW` to a developer-writable executable. Review the license and package dependencies before redistribution.
+Packages are written to `build/release/packages/` and include the Apache-2.0 license text. RPM signing is off by default. When a release signing key and `rpmsign` are available, set `SNIFFIT_NG_RPM_SIGNING_KEY` and run `scripts/sign-rpm-package.sh build/release/packages/sniffit-ng-VERSION-x86_64.rpm`; the script refuses to sign without the key, tooling or secret key. Runtime dependencies are declared/discovered by CPack; generated packages do not set file capabilities. Configure capture privilege separately after installation, and never assign `CAP_NET_RAW` to a developer-writable executable. Review the license and package dependencies before redistribution.
 
 ## Privacy and Ethical Use
 
