@@ -1,5 +1,7 @@
 #include "sniffit_ng/monitor.h"
 
+#include "protocol_decode_internal.h"
+
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -78,6 +80,12 @@ void sn_monitor_init(struct sn_monitor *monitor, uint64_t idle_timeout_ns)
     memset(monitor, 0, sizeof(*monitor));
     sn_flow_table_init(&monitor->flows, idle_timeout_ns);
     sn_ipv6_reassembly_init(&monitor->ipv6_reassembly);
+    sn_stp_state_init(&monitor->stp_state);
+    sn_lacp_state_init(&monitor->lacp_state);
+    sn_rip_state_init(&monitor->rip_state);
+    sn_isis_state_init(&monitor->isis_state);
+    sn_hsrp_state_init(&monitor->hsrp_state);
+    sn_glbp_state_init(&monitor->glbp_state);
 }
 
 bool sn_monitor_set_full_decode(struct sn_monitor *monitor, bool enabled)
@@ -194,6 +202,8 @@ void sn_monitor_clear_ssh_header_view(struct sn_monitor *monitor)
     }
     memset(monitor->ssh_header_records, 0,
            sizeof(monitor->ssh_header_records));
+    memset(monitor->ssh_banner_streams, 0,
+           sizeof(monitor->ssh_banner_streams));
     monitor->ssh_header_next = 0U;
     monitor->ssh_header_count = 0U;
     monitor->ssh_header_sequence = 0U;
@@ -205,6 +215,12 @@ void sn_monitor_destroy(struct sn_monitor *monitor)
         return;
     }
     sn_ipv6_reassembly_clear(&monitor->ipv6_reassembly);
+    sn_stp_state_clear(&monitor->stp_state);
+    sn_lacp_state_clear(&monitor->lacp_state);
+    sn_rip_state_clear(&monitor->rip_state);
+    sn_isis_state_clear(&monitor->isis_state);
+    sn_hsrp_state_clear(&monitor->hsrp_state);
+    sn_glbp_state_clear(&monitor->glbp_state);
     sn_monitor_clear_full_decode(monitor);
     sn_monitor_clear_ssh_header_view(monitor);
     free(monitor->full_decode_records);
@@ -241,6 +257,39 @@ const struct sn_full_decode_record *sn_monitor_full_decode_at(
 size_t sn_monitor_ssh_header_count(const struct sn_monitor *monitor)
 {
     return monitor == NULL ? 0U : monitor->ssh_header_count;
+}
+
+void sn_monitor_clear_stp_state(struct sn_monitor *monitor)
+{
+    if (monitor != NULL) {
+        sn_stp_state_clear(&monitor->stp_state);
+    }
+}
+
+const struct sn_rip_state *sn_monitor_rip_state(const struct sn_monitor *monitor)
+{ return monitor == NULL ? NULL : &monitor->rip_state; }
+const struct sn_isis_state *sn_monitor_isis_state(const struct sn_monitor *monitor)
+{ return monitor == NULL ? NULL : &monitor->isis_state; }
+const struct sn_hsrp_state *sn_monitor_hsrp_state(const struct sn_monitor *monitor)
+{ return monitor == NULL ? NULL : &monitor->hsrp_state; }
+const struct sn_glbp_state *sn_monitor_glbp_state(const struct sn_monitor *monitor)
+{ return monitor == NULL ? NULL : &monitor->glbp_state; }
+
+const struct sn_lacp_state *sn_monitor_lacp_state(const struct sn_monitor *monitor)
+{
+    return monitor == NULL ? NULL : &monitor->lacp_state;
+}
+
+void sn_monitor_clear_lacp_state(struct sn_monitor *monitor)
+{
+    if (monitor != NULL) {
+        sn_lacp_state_clear(&monitor->lacp_state);
+    }
+}
+
+const struct sn_stp_state *sn_monitor_stp_state(const struct sn_monitor *monitor)
+{
+    return monitor == NULL ? NULL : &monitor->stp_state;
 }
 
 const struct sn_ssh_header_record *sn_monitor_ssh_header_at(
@@ -307,6 +356,74 @@ static void store_full_decode_record(struct sn_monitor *monitor,
     }
 }
 
+static bool ssh_stream_endpoints_match(const struct sn_ssh_banner_stream *stream,
+                                       const struct sn_flow *flow)
+{
+    return stream != NULL && flow != NULL && stream->active &&
+           stream->endpoints[0].port == flow->endpoints[0].port &&
+           stream->endpoints[1].port == flow->endpoints[1].port &&
+           memcmp(stream->endpoints[0].ipv4, flow->endpoints[0].ipv4, 4U) == 0 &&
+           memcmp(stream->endpoints[1].ipv4, flow->endpoints[1].ipv4, 4U) == 0;
+}
+
+static void assemble_ssh_banner(struct sn_monitor *monitor,
+                                const struct sn_capture_packet *packet,
+                                const struct sn_packet_view *view,
+                                const struct sn_flow *flow)
+{
+    uint16_t source_port;
+    struct sn_ssh_banner_stream *stream = NULL;
+
+    if (view->transport == NULL || view->transport_length < 4U) {
+        return;
+    }
+    source_port = (uint16_t)(((uint16_t)view->transport[0] << 8) |
+                             view->transport[1]);
+    if (source_port != 22U || view->payload == NULL || view->payload_length == 0U) {
+        return;
+    }
+
+    for (size_t index = 0U; index < SN_MONITOR_SSH_BANNER_STREAM_COUNT; ++index) {
+        struct sn_ssh_banner_stream *candidate = &monitor->ssh_banner_streams[index];
+        if (candidate->active && packet->timestamp.tv_sec >= candidate->timestamp.tv_sec &&
+            packet->timestamp.tv_sec - candidate->timestamp.tv_sec > 30) {
+            memset(candidate, 0, sizeof(*candidate));
+        }
+        if (ssh_stream_endpoints_match(candidate, flow)) {
+            stream = candidate;
+            break;
+        }
+    }
+    if (stream == NULL) {
+        for (size_t index = 0U; index < SN_MONITOR_SSH_BANNER_STREAM_COUNT; ++index) {
+            if (!monitor->ssh_banner_streams[index].active) {
+                stream = &monitor->ssh_banner_streams[index];
+                stream->active = true;
+                stream->endpoints[0] = flow->endpoints[0];
+                stream->endpoints[1] = flow->endpoints[1];
+                stream->length = 0U;
+                break;
+            }
+        }
+    }
+    if (stream == NULL) {
+        return;
+    }
+
+    stream->timestamp = packet->timestamp;
+    for (size_t index = 0U; index < view->payload_length && stream->length <
+         SN_MONITOR_SSH_BANNER_STREAM_CAPACITY; ++index) {
+        unsigned char character = view->payload[index];
+        if (character < 0x20U && character != '\r' && character != '\n') {
+            break;
+        }
+        if (character > 0x7eU) {
+            break;
+        }
+        stream->bytes[stream->length++] = (uint8_t)character;
+    }
+}
+
 static void store_ssh_header_record(struct sn_monitor *monitor,
                                     const struct sn_capture_packet *packet,
                                     const struct sn_packet_view *view,
@@ -366,6 +483,22 @@ static void store_ssh_header_record(struct sn_monitor *monitor,
     record->ipv4_offset = ipv4_offset;
     record->ipv4_header_length = view->ipv4_header_length;
     record->tcp_header_length = tcp_header_length;
+    assemble_ssh_banner(monitor, packet, view, flow);
+    bool banner_parsed = false;
+    for (size_t index = 0U; index < SN_MONITOR_SSH_BANNER_STREAM_COUNT; ++index) {
+        struct sn_ssh_banner_stream *stream = &monitor->ssh_banner_streams[index];
+        if (ssh_stream_endpoints_match(stream, flow)) {
+            banner_parsed = sn_decode_ssh_metadata(stream->bytes, stream->length,
+                                                   record->ssh_identification,
+                                                   sizeof(record->ssh_identification));
+            break;
+        }
+    }
+    if (!banner_parsed) {
+        (void)sn_decode_ssh_metadata(view->payload, view->payload_length,
+                                     record->ssh_identification,
+                                     sizeof(record->ssh_identification));
+    }
     memcpy(record->bytes, packet->data, stored_length);
 
     monitor->ssh_header_next =
@@ -611,6 +744,41 @@ enum sn_monitor_result sn_monitor_process(
             increment_saturated(&monitor->stats.malformed_packets);
             return SN_MONITOR_MALFORMED;
         }
+        {
+            struct sn_ethernet_packet_view non_ip_view;
+            enum sn_packet_result non_ip_result = sn_packet_parse_link_non_ip(
+                packet->data, packet->captured_length, packet->link_type,
+                &non_ip_view);
+            if (non_ip_result == SN_PACKET_OK &&
+                non_ip_view.protocol == SN_NON_IP_ISIS) {
+                (void)sn_isis_state_observe(&monitor->isis_state,
+                                            non_ip_view.payload,
+                                            non_ip_view.payload_length,
+                                            timestamp_ns);
+                sn_isis_state_expire(&monitor->isis_state, timestamp_ns);
+                return SN_MONITOR_PROCESSED;
+            }
+            if (non_ip_result == SN_PACKET_OK &&
+                non_ip_view.protocol == SN_NON_IP_LACP) {
+                (void)sn_lacp_state_observe(&monitor->lacp_state,
+                                            non_ip_view.payload,
+                                            non_ip_view.payload_length,
+                                            timestamp_ns);
+                sn_lacp_state_expire(&monitor->lacp_state, timestamp_ns);
+                return SN_MONITOR_PROCESSED;
+            }
+            if (non_ip_result == SN_PACKET_OK && non_ip_view.payload_length >= 3U &&
+                (non_ip_view.protocol == SN_NON_IP_STP ||
+                 non_ip_view.protocol == SN_NON_IP_RSTP)) {
+                (void)sn_stp_state_observe(&monitor->stp_state,
+                                           non_ip_view.source_mac,
+                                           non_ip_view.payload + 3U,
+                                           non_ip_view.payload_length - 3U,
+                                           timestamp_ns);
+                sn_stp_state_expire(&monitor->stp_state, timestamp_ns);
+                return SN_MONITOR_PROCESSED;
+            }
+        }
         increment_saturated(&monitor->stats.unsupported_packets);
         if (!monitor->flows.show_raw_flows &&
             !monitor->flows.tainted_extensions) {
@@ -626,6 +794,20 @@ enum sn_monitor_result sn_monitor_process(
     case 17U:
         increment_saturated(&monitor->stats.udp_packets);
         add_saturated(&monitor->stats.udp_bytes, view.ipv4_total_length);
+        if (view.transport != NULL && view.transport_length >= 8U) {
+            uint16_t source_port = (uint16_t)(((uint16_t)view.transport[0] << 8) | view.transport[1]);
+            uint16_t destination_port = (uint16_t)(((uint16_t)view.transport[2] << 8) | view.transport[3]);
+            if (source_port == 520U || destination_port == 520U) {
+                (void)sn_rip_state_observe(&monitor->rip_state, view.payload, view.payload_length, timestamp_ns);
+                sn_rip_state_expire(&monitor->rip_state, timestamp_ns);
+            } else if (source_port == 1985U || destination_port == 1985U) {
+                (void)sn_hsrp_state_observe(&monitor->hsrp_state, view.payload, view.payload_length, timestamp_ns);
+                sn_hsrp_state_expire(&monitor->hsrp_state, timestamp_ns);
+            } else if (source_port == 3222U || destination_port == 3222U) {
+                (void)sn_glbp_state_observe(&monitor->glbp_state, view.payload, view.payload_length, timestamp_ns);
+                sn_glbp_state_expire(&monitor->glbp_state, timestamp_ns);
+            }
+        }
         break;
     case 1U:
         increment_saturated(&monitor->stats.icmp_packets);

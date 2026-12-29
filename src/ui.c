@@ -61,6 +61,8 @@ static bool initialize_ui_colors(void)
            init_pair(UI_COLOR_LOCAL_ADDRESS, local_address_color, background) != ERR;
 }
 
+static uint64_t monotonic_time_ns(void);
+
 static size_t collect_flows(struct sn_monitor *monitor,
                             const struct sn_ui_flow_filter *filter,
                             const struct sn_flow **flows,
@@ -75,7 +77,9 @@ static size_t collect_flows(struct sn_monitor *monitor,
             flows[count++] = flow;
         }
     }
-    sn_ui_sort_flows_by_priority(flows, count, priority_ports, priority_count);
+    sn_ui_sort_flows_by_priority_and_recency(
+        flows, count, priority_ports, priority_count,
+        monotonic_time_ns(), UI_BACKGROUND_REFRESH_INTERVAL_NS);
     return count;
 }
 
@@ -432,7 +436,7 @@ static void draw_screen(struct sn_monitor *monitor,
         mvaddnstr(LINES - 1, 0, capture_status, COLS - 1);
     } else {
         mvaddstr(LINES - 1, 0,
-             " j/k move  1-5 filter  Enter details  n stats  r reset  q quit ");
+             " j/k move  1-5 filter  f/F focus  Enter details  n stats  r reset  q quit ");
     }
     clrtoeol();
     attroff(A_REVERSE);
@@ -573,7 +577,8 @@ static void discard_monitor_events(struct sn_monitor *monitor)
 }
 
 static void append_icmp_sample(WINDOW *history,
-                               const struct sn_icmp_echo_sample *sample)
+                               const struct sn_icmp_echo_sample *sample,
+                               int pane_width)
 {
     const char *type_name = sample->type == 8U ? "request" : "reply";
     const char *direction = sample->direction == 0U ? "A>B" : "B>A";
@@ -591,13 +596,14 @@ static void append_icmp_sample(WINDOW *history,
     if (sample->payload_length == 0U) {
         (void)waddstr(history, "  (empty payload)\n");
     }
+    size_t row_bytes = sn_icmp_format_payload_row_bytes(pane_width);
     for (size_t offset = 0U; offset < sample->payload_length;
-         offset += SN_ICMP_DISPLAY_ROW_BYTES) {
+         offset += row_bytes) {
         char line[SN_ICMP_DISPLAY_LINE_CAPACITY];
         size_t row_length = sample->payload_length - offset;
 
-        if (row_length > SN_ICMP_DISPLAY_ROW_BYTES) {
-            row_length = SN_ICMP_DISPLAY_ROW_BYTES;
+        if (row_length > row_bytes) {
+            row_length = row_bytes;
         }
         if (sn_icmp_format_payload_display_row(offset, sample->payload + offset,
                                               row_length, line, sizeof(line)) == 0U) {
@@ -1077,6 +1083,8 @@ static bool append_latest_ssh_header(struct sn_monitor *monitor,
                                      uint64_t *seen_sequence)
 {
     const struct sn_ssh_header_record *latest = NULL;
+    const struct sn_ssh_header_record *latest_banner = NULL;
+    const struct sn_ssh_header_record *latest_kex = NULL;
 
     if (monitor->all_full_decode_enabled || !monitor->ssh_header_view_enabled ||
         !flow_is_ssh(flow)) {
@@ -1087,6 +1095,12 @@ static bool append_latest_ssh_header(struct sn_monitor *monitor,
             sn_monitor_ssh_header_at(monitor, index);
         if (ssh_header_record_matches_flow(record, flow)) {
             latest = record;
+            if (record->ssh_identification[0] != '\0') {
+                latest_banner = record;
+            }
+            if (record->ssh_kex_offer[0] != '\0') {
+                latest_kex = record;
+            }
         }
     }
     if (latest == NULL) {
@@ -1101,6 +1115,19 @@ static bool append_latest_ssh_header(struct sn_monitor *monitor,
         return false;
     }
     append_ssh_header_record(history, latest);
+    if (latest_banner != NULL) {
+        const char *value = strstr(latest_banner->ssh_identification,
+                                   "SSH identification=");
+        if (value != NULL) {
+            value += sizeof("SSH identification=") - 1U;
+        } else {
+            value = latest_banner->ssh_identification;
+        }
+        (void)wprintw(history, "SSH identification: %s\n", value);
+    }
+    if (latest_kex != NULL) {
+        (void)wprintw(history, "SSH: %s\n", latest_kex->ssh_kex_offer);
+    }
     *seen_sequence = latest->sequence;
     return true;
 }
@@ -1203,7 +1230,7 @@ static void append_matching_events(struct sn_monitor *monitor,
             const struct sn_icmp_echo_sample *sample =
                 sn_flow_icmp_history_at(updated, updated->icmp_history_count - 1U);
             if (sample != NULL) {
-                append_icmp_sample(history, sample);
+                append_icmp_sample(history, sample, getmaxx(history));
                 *seen_count = updated->icmp_history_count;
                 *seen_next = updated->icmp_history_next;
                 changed = true;
@@ -1374,7 +1401,7 @@ static void draw_detail_contents(struct ui_detail_context *context,
             const struct sn_icmp_echo_sample *sample =
                 sn_flow_icmp_history_at(flow, index);
             if (sample != NULL) {
-                append_icmp_sample(history, sample);
+                append_icmp_sample(history, sample, getmaxx(history));
             }
         }
         if (flow->icmp_history_count == 0U) {
@@ -1780,6 +1807,20 @@ int sn_ui_run(struct sn_monitor *monitor,
             set_port_filter("Destination port (0 for all): ",
                             &filter.destination_port_enabled, &filter.destination_port,
                             capture_polling ? 50 : -1);
+            selected = 0U;
+            scroll_start = 0U;
+            break;
+        case 'f':
+        case 'F':
+            if (key == 'f' && flow_count > 0U) {
+                filter.focus_enabled = true;
+                filter.protocol = flows[selected]->protocol;
+                filter.focus_endpoints[0] = flows[selected]->endpoints[0];
+                filter.focus_endpoints[1] = flows[selected]->endpoints[1];
+            } else {
+                filter.focus_enabled = false;
+                memset(filter.focus_endpoints, 0, sizeof(filter.focus_endpoints));
+            }
             selected = 0U;
             scroll_start = 0U;
             break;

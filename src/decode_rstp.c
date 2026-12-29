@@ -25,10 +25,11 @@ bool sn_decode_rstp(const uint8_t *bytes, size_t length, char *output, size_t ou
     }
 
     return sn_decode_result_fits(snprintf(output, output_capacity,
-        "RSTP BPDU flags=0x%02x root-priority=%u root-id=0x%04x%012llx root-cost=%u port-id=0x%04x proposal=%s agreement=%s",
-        bytes[4], read_be16(bytes + 5U), read_be16(bytes + 7U),
-        (unsigned long long)read_be32(bytes + 9U), read_be32(bytes + 13U),
-        read_be16(bytes + 21U),
+        "RSTP BPDU flags=0x%02x root-priority=%u root-id=0x%012llx root-cost=%u port-id=0x%04x proposal=%s agreement=%s",
+        bytes[4], read_be16(bytes + 5U),
+        ((unsigned long long)read_be32(bytes + 7U) << 16) | read_be16(bytes + 11U),
+        read_be32(bytes + 13U),
+        read_be16(bytes + 25U),
         (bytes[4] & 0x04U) != 0U ? "yes" : "no",
         (bytes[4] & 0x02U) != 0U ? "yes" : "no"), output_capacity);
 }

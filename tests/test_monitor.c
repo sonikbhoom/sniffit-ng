@@ -236,32 +236,66 @@ static void test_ssh_raw_history_stores_headers_but_not_payload(void)
     struct sn_monitor *monitor = &test_monitors[test_monitor_index++];
     struct sn_ssh_header_record const *record;
     enum sn_decoder_mode modes[SN_DECODER_MODULE_COUNT] = {0};
-    uint8_t frame[FRAME_LENGTH + 4U];
+    static const uint8_t banner[] = "SSH-2.0-OpenSSH_9.6\r\n";
+    static const char first_fragment[] = "SSH-2.0-Open";
+    static const char second_fragment[] = "SSH_9.6\r\n";
+    uint8_t frame[FRAME_LENGTH + sizeof(banner)];
     struct sn_capture_packet packet;
     uint8_t *ip;
 
-    make_tcp_frame(frame, 1U, 40000U, 2U, 22U);
+    make_tcp_frame(frame, 2U, 22U, 1U, 40000U);
     ip = frame + ETHERNET_LENGTH;
-    write_be16(ip + 2U, IPV4_LENGTH + TCP_LENGTH + 4U);
-    frame[FRAME_LENGTH] = 0xdeU;
-    frame[FRAME_LENGTH + 1U] = 0xadU;
-    frame[FRAME_LENGTH + 2U] = 0xbeU;
-    frame[FRAME_LENGTH + 3U] = 0xefU;
-    packet = capture_packet(frame, sizeof(frame), 100L);
+    write_be16(ip + 2U,
+               (uint16_t)(IPV4_LENGTH + TCP_LENGTH + sizeof(first_fragment) - 1U));
+    memcpy(frame + FRAME_LENGTH, first_fragment, sizeof(first_fragment) - 1U);
+    packet = capture_packet(frame, FRAME_LENGTH + sizeof(first_fragment) - 1U, 100L);
 
     modes[SN_DECODER_SSH] = SN_DECODER_RAW;
     sn_monitor_init(monitor, UINT64_MAX);
     sn_monitor_set_decode_options(monitor, false, false, modes);
     assert(monitor->ssh_header_view_enabled);
     assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
-    assert(sn_monitor_ssh_header_count(monitor) == 1U);
+    write_be16(ip + 2U,
+               (uint16_t)(IPV4_LENGTH + TCP_LENGTH + sizeof(second_fragment) - 1U));
+    memcpy(frame + FRAME_LENGTH, second_fragment, sizeof(second_fragment) - 1U);
+    packet = capture_packet(frame, FRAME_LENGTH + sizeof(second_fragment) - 1U, 101L);
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
 
-    record = sn_monitor_ssh_header_at(monitor, 0U);
+    record = sn_monitor_ssh_header_at(monitor, 1U);
     assert(record != NULL);
-    assert(record->captured_length == sizeof(frame));
+    assert(record->captured_length == FRAME_LENGTH + sizeof(second_fragment) - 1U);
     assert(record->stored_length == FRAME_LENGTH);
     assert(record->stored_length == ETHERNET_LENGTH + IPV4_LENGTH + TCP_LENGTH);
     assert(memcmp(record->bytes, frame, record->stored_length) == 0);
+    assert(strstr(record->ssh_identification,
+                  "SSH identification=SSH-2.0-OpenSSH_9.6") != NULL);
+    sn_monitor_destroy(monitor);
+}
+
+static void test_stp_monitor_topology_observation(void)
+{
+    struct sn_monitor *monitor = &test_monitors[test_monitor_index++];
+    uint8_t frame[ETHERNET_LENGTH + 3U + 36U] = {0};
+    struct sn_capture_packet packet;
+    uint8_t *bpdu = frame + ETHERNET_LENGTH + 3U;
+
+    write_be16(frame + 12U, 0x0026U);
+    frame[ETHERNET_LENGTH] = 0x42U;
+    frame[ETHERNET_LENGTH + 1U] = 0x42U;
+    frame[ETHERNET_LENGTH + 2U] = 0x03U;
+    bpdu[0] = 0; bpdu[1] = 0; bpdu[2] = 0; bpdu[3] = 0;
+    bpdu[5] = 0x80; bpdu[7] = 0; bpdu[8] = 0x11;
+    bpdu[9] = 0x22; bpdu[10] = 0x33; bpdu[11] = 0x44; bpdu[12] = 0x55;
+    bpdu[13] = 0; bpdu[14] = 0; bpdu[15] = 0; bpdu[16] = 100;
+    bpdu[17] = 0x80; bpdu[23] = 1;
+    bpdu[25] = 0x80; bpdu[26] = 1;
+
+    sn_monitor_init(monitor, UINT64_MAX);
+    packet = capture_packet(frame, sizeof(frame), 100L);
+    assert(sn_monitor_process(monitor, &packet) == SN_MONITOR_PROCESSED);
+    assert(sn_monitor_stp_state(monitor) != NULL);
+    assert(sn_monitor_stp_state(monitor)->count == 1U);
+    assert(sn_monitor_stp_state(monitor)->elected);
     sn_monitor_destroy(monitor);
 }
 
@@ -620,6 +654,7 @@ int main(void)
 {
     test_capture_to_flow_events();
     test_ssh_raw_history_stores_headers_but_not_payload();
+    test_stp_monitor_topology_observation();
     test_all_full_decode_is_bounded_and_opt_in();
     test_all_full_decode_caps_large_frames();
     test_reject_bad_frames_without_flow_events();

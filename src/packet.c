@@ -376,6 +376,9 @@ enum sn_packet_result sn_packet_parse_link_non_ip(
         if (payload_length >= 1U && payload[0] == 1U) {
             view->protocol = SN_NON_IP_LACP;
         }
+    } else if (payload_length >= 3U &&
+               payload[0] == 0xfeU && payload[1] == 0xfeU && payload[2] == 0x03U) {
+        view->protocol = SN_NON_IP_ISIS;
     } else if (payload_length >= 8U &&
                payload[0] == 0x42U && payload[1] == 0x42U && payload[2] == 0x03U) {
         view->protocol = payload[5] >= 2U ? SN_NON_IP_RSTP : SN_NON_IP_STP;

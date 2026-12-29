@@ -661,11 +661,14 @@ static void test_ipv6_ospfv3_decode_history(void)
 {
     struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
     struct sn_ipv6_packet_view packet = {0};
-    uint8_t ospfv3[16] = {3U, 1U, 0U, 16U, 0xc0U, 0U, 0x02U, 0x01U,
+    uint8_t ospfv3[44] = {3U, 1U, 0U, 44U, 0xc0U, 0U, 0x02U, 0x01U,
                           0U, 0U, 0U, 0U, 0x01U, 0U, 0x12U, 0x34U};
     const struct sn_flow *flow = NULL;
 
     sn_flow_table_init(table, UINT64_MAX);
+    ospfv3[16] = 0U; ospfv3[17] = 0U; ospfv3[18] = 0U; ospfv3[19] = 1U;
+    ospfv3[20] = 1U; ospfv3[22] = 0U; ospfv3[23] = 10U;
+    ospfv3[24] = 0U; ospfv3[25] = 40U;
     packet.next_header = 89U;
     packet.ipv6_packet = ospfv3;
     packet.ipv6_packet_length = sizeof(ospfv3);
@@ -679,7 +682,7 @@ static void test_ipv6_ospfv3_decode_history(void)
     assert(sn_flow_table_update_ipv6(table, &packet, 10U, &flow) == SN_FLOW_CREATED);
     assert(flow != NULL);
     assert(strstr(sn_flow_decode_history_at(flow, 0U)->text,
-                  "OSPFv3 Hello length=16") != NULL);
+                  "OSPFv3 Hello length=44") != NULL);
 }
 
 static void test_ipv6_ripng_decode_history(void)

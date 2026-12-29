@@ -19,6 +19,8 @@ size_t sn_icmp_format_payload_row(const uint8_t *payload,
                                   char *ascii_output,
                                   size_t ascii_capacity);
 
+size_t sn_icmp_format_payload_row_bytes(int pane_width);
+
 size_t sn_icmp_format_payload_display_row(size_t row_offset,
                                           const uint8_t *payload,
                                           size_t payload_length,

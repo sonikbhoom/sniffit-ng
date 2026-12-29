@@ -262,10 +262,123 @@ Items 1-8 in the earlier Next Work list remain open, plus the new `PLAN.md` inte
 - The 0.2.3 Fedora-built binary reproduced a Debian 12 SONAME mismatch: ELF NEEDED is `libpcap.so.1`, while Debian 12 exposes `libpcap.so.0.8` to the loader cache. No compatibility symlink or metadata-only workaround was added. Build Debian packages target-native and let CPack derive matching dependencies; a signed RPM and broader Debian/RPM distro matrix remain open.
 - A 0.2.3 Debian 12 target-native build now links ELF NEEDED `libpcap.so.0.8`, generates CPack-derived versioned libpcap dependencies, and passes install, `sniffit-ng --version`, executable/config presence and package removal in a clean Debian container. This closes the Debian SONAME branch; RPM signing and wider distro matrix remain open.
 - The 0.2.3 unsigned RPM passed install, `sniffit-ng --version`, executable/config presence and removal in Fedora latest using `--nodigest --nosignature`. The RPM package stays unsigned until release-key tooling and a signing key are available; broader Fedora/Debian/RPM matrix coverage remains open.
-- Optional fail-closed RPM signing support was added: `SNIFFIT_NG_RPM_SIGNING_KEY` is exposed as a CMake cache string and `scripts/sign-rpm-package.sh` refuses missing package/key/rpmsign/secret-key inputs. Default builds remain unsigned; actual signing is not claimed without a configured release key.
+- The user-run `scripts/sign-rpm-package.sh` CLI supports `--check-only`, `--verify-only`, `--package`, `--key` and confirmation prompts. It fails closed on missing rpm/rpmsign/gpg/key inputs and never creates or imports signing keys.: `SNIFFIT_NG_RPM_SIGNING_KEY` is exposed as a CMake cache string and `scripts/sign-rpm-package.sh` refuses missing package/key/rpmsign/secret-key inputs. Default builds remain unsigned; actual signing is not claimed without a configured release key.
 - LLDP remains a placeholder decoder. A recent implementation attempt was reverted after TLV fixture mismatch; no LLDP chassis, port or TTL claim is made from live or synthetic traffic.
 - GitHub Actions now has an unsigned CPack package smoke job that builds tests-disabled RPM/DEB artifacts and verifies at least one `.rpm` and one `.deb`. The workflow does not add signing credentials or publish packages.
 
+## Checkpoint - 2026-12-28 (inbound SSH banner metadata)
+
+- Fixed the SSH raw/header detail path so inbound TCP/22 identification banners are retained as bounded sanitized ASCII metadata. The banner is displayed in the detail pane without storing or hex-dumping SSH payload bytes.
+- Synthetic outbound and inbound monitor coverage verifies that the raw SSH record keeps headers only and carries `SSH-2.0-*` identification text independently. A bounded 255-byte per-flow banner prefix now joins split server payload fragments, and packet-local KEXINIT offers summarize KEX/host-key name lists without payload retention. Full Clang ASan/UBSan suite passed 33 runnable tests with the live-loopback test skipped.
+
+## Checkpoint - 2026-12-29 (CDP/LACP fixed-header decoding)
+
+- Replaced CDP and LACP placeholders with bounded fixed-header/TLV summaries.
+- CDP validates its LLC/SNAP header, fixed version/TTL/checksum, and bounded TLV framing; it reports version, TTL and TLV count.
+- LACP validates subtype/version, Actor/Partner/Collector/Terminator TLVs and bounded zero reserved/padding bytes; it reports Actor/Partner keys and state octets.
+- Valid and malformed/truncated fixtures pass; topology/neighbor-state tables and monitor flow integration remain open.
+
+## Checkpoint - 2026-12-28 (LLDP TLV summary decoding)
+
+- Replaced the LLDP placeholder with a bounded mandatory-TLV summary decoder. It validates the End of LLDPDU TLV and chassis/port/TTL TLV framing, then reports TLV count, chassis subtype, port subtype and TTL in seconds.
+- The implementation does not display or retain chassis/port identifier values and does not maintain neighbor state. Synthetic fixtures cover valid TLVs plus short frames, truncated TLV lengths, missing End TLVs and malformed TTL lengths.
+- A fresh Clang 22 ASan/UBSan private build passed 33 runnable tests and skipped one live-loopback test: 34 CTest entries, 33 passed, 1 skipped.
+
+## Checkpoint - 2026-12-29 (ICMP width, refresh/ranking and focus filters)
+
+- ICMP payload rows now select 12/8/4/2 bytes from detail-pane width, preserving offsets and printable ASCII fallback.
+- Continuous detail refresh uses priority-first, recent-session-second and ordinary-byte/endpoint ranking with a one-second coalescing interval.
+- Source/destination host/port filters and selected-flow `f`/`F` focus controls are implemented with unit and PTY coverage.
+- Terminal text cues and compact 40x18 layout remain covered synthetically. Live low-color, monochrome and screen-reader confirmation remains open; no accessibility claim is made for assistive-terminal behavior not exercised interactively.
+
+## Checkpoint - 2026-12-29 (SSH split banner and KEXINIT metadata)
+
+- Added an 255-byte 30-second per-flow SSH banner prefix assembler for consecutive server payload fragments.
+- Added bounded packet-local SSH KEXINIT parsing for KEX and host-key name-list summaries.
+- Raw SSH/header storage remains bounded and does not retain payload bytes. General TCP stream reassembly and encrypted payload interpretation remain open.
+
+## External address lookup verification - 2026-12-29
+
+- The opt-in HTTPS lookup against ifconfig.io returned 184.147.60.161.
+- A deterministic unreachable-local-proxy failure test verified false return and cleared external address state. No provider contact is used in failure coverage.
+
+## Checkpoint - 2026-12-29 (IS-IS/HSRP/GLBP fixed-header decoding)
+
+- Added Ethernet LLC classification for IS-IS plus bounded fixed common-header/PDU-type summaries.
+- Added HSRPv1 UDP/1985 summary fields for opcode, state, priority, group and virtual IP, and GLBP UDP/3222 fixed version/type/group/priority/state fields.
+- These implementations remain packet-local; they do not maintain adjacency, active/standby, virtual-forwarder or routing state.
+
+## Checkpoint - 2026-12-29 (RIP v1/v2 packet-local decoding)
+
+- Replaced the RIP placeholder with bounded UDP/520 v1/v2 fixed-header and exact 20-byte route-entry framing validation.
+- It reports command, version and route-entry count; prefixes, next-hop values, metrics and route state remain unimplemented.
+- Valid, malformed command/version/reserved-field and truncated-length fixtures pass. IS-IS, HSRP and GLBP remain open pending verified framing fixtures.
+
+## Package QA - 2026-12-29 (RPM signing tool)
+
+- `scripts/sign-rpm-package.sh --check-only` and `--help` pass on the helper CLI.
+- The local environment lacks `rpmsign` and no secret GPG key is available, so signing was not attempted.
+
+## Package QA - 2026-12-29 (target-native distro matrix)
+
+- `scripts/test-package-matrix.sh --all` builds disposable target-native Debian 12 and Fedora latest artifacts under `~/sniffit-private/package-matrix/`.
+- Debian 12: six executables passed install/--help/removal; ELF NEEDED is `libpcap.so.0.8` and highest observed GLIBC symbol is `GLIBC_2.34`.
+- Fedora latest: six executables passed install/--help/removal; ELF NEEDED is `libpcap.so.1`.
+
+## Package QA - 2026-12-29 (libpcap compatibility)
+
+- Target-native Debian 12 clean-container builds are supported by `scripts/test-package-matrix.sh --debian12`. The generated DEB uses `libpcap.so.0.8` and has a highest observed GLIBC requirement of 2.34.
+- Debian and Fedora target-native rebuild work is required before cross-distro package readiness can be claimed.
+
+
+- Target-native Debian 12 package payload ELF NEEDED is `libpcap.so.0.8`; package metadata accepts `libpcap0.8 | libpcap0.8t64`.
+- A clean Debian 12 package run verified package dependency resolution; direct package extraction also verified the SONAME.
+- A clean Fedora latest container installed the unsigned 0.2.5 RPM, ran `--help` for all six executables and removed the package successfully. RPM QA used `--nodigest --nosignature`.
+
+## License status - 2026-12-29
+
+- The successor repository is licensed under Apache-2.0, with copyright 2026 Sonik Bhoom. `LICENSE`, README, CMake and CPack metadata agree. Legacy source and third-party components remain separately licensed.
+## Checkpoint - 2026-12-29 (0.2.6 protocol expansion)
+
+- OSPFv3 Hello fixed fields and DHCPv6 relay-depth policy are implemented.
+- LLDP/CDP sanitized identifiers, MPLS/IP-in-IP/VXLAN/Geneve fixed headers, BGP UPDATE section counts and OSPF LSA fixed counts are implemented.
+- STP/RSTP, LACP, RIP/IS-IS/HSRP/GLBP state tables are bounded and packet-timestamp expired.
+- Target-native Debian 12 and Fedora latest package matrix scripts pass their six-executable smoke checks.
+- Live topology, route inference, inner-tunnel dispatch and TCP stream reassembly remain separate open evidence/implementation gaps.
+- Full suite: 36 runnable tests pass and live loopback remains skipped when capability is unavailable.
+
+## Checkpoint - 2026-12-29 (BGP UPDATE and OSPF LSA fixed sections)
+
+- BGP UPDATE packets now report strict withdrawn/NLRI section lengths and bounded section counts; AS-path and prefix NLRI decoding remain open.
+- OSPFv2 and OSPFv3 Link-State Update packets report bounded advertised/LSA header counts; LSA body parsing and route inference remain open.
+- Full suite passes under Clang ASan/UBSan; live routing traffic remains unverified.
+
+## Scope Decision - 2026-12-29 (TCP reassembly)
+
+- General TCP stream reassembly is out of scope until a concrete authorized protocol need is documented.
+- The existing implementation remains packet-local, so split HTTP start lines, Telnet negotiations and BGP/SSH binary messages may be missed or incomplete.
+- SSH banner assembly is a bounded 255-byte, per-flow prefix exception only; it is not generic TCP reassembly or encrypted payload recovery.
+- If revisited, acceptance criteria must define 4-tuple/sequence ownership, retransmit/overlap handling, timeout/slot limits, memory caps, EOF/reset behavior and adversarial fixtures.
+
+## Checkpoint - 2026-12-29 (OSPFv3 Hello and DHCPv6 relay policy)
+
+- OSPFv3 Hello decoding now validates the 36-byte fixed/neighbor boundary and reports interface ID, priority, intervals, DR/BDR and bounded neighbor count. Neighbor IDs and LSA parsing remain open.
+- DHCPv6 relay messages now report relay depth and reject relay hops at or above the four-hop bound. Relay peer/link address values remain hidden.
+- Live IPv6 traffic beyond authorized loopback remains unverified.
+
+## Checkpoint - 2026-12-29 (LLDP/CDP identifier values)
+
+- LLDP mandatory TLVs now include sanitized interface-name/port-name and MAC chassis text when subtypes are known.
+- CDP TLV parsing can surface bounded Device-ID, Software-Version and Platform text values while rejecting non-printable identifiers.
+- Address, neighbor-topology and live hold-time state remain separate evidence gaps; no identity is treated as authenticated.
+
+## Checkpoint - 2026-12-29 (bounded routing and redundancy state)
+
+- Added fixed-capacity STP/RSTP topology observations with root bridge election and 30-second expiry.
+- Added LACP Actor/Partner state observations with 64-entry capacity and 30-second expiry.
+- Added RIP route, IS-IS adjacency, HSRP group and GLBP forwarder state tables with bounded capacity and packet-timestamp expiry.
+- Standalone and monitor fixtures pass under Clang ASan/UBSan. This is observation state, not proof of election correctness, route validity or live link/topology truth.
+- Full suite: 36 runnable tests pass and live loopback remains skipped.
 ## Checkpoint - 2026-12-28 (STP/RSTP fixed-header decoding)
 
 - Added bounded STP/RSTP fixed-header summaries for protocol ID, version, BPDU type, flags, root/bridge priority and identifier fields, root cost and port ID. Proposal/agreement flags are identified for RSTP.

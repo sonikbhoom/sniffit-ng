@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(sniffit_ng VERSION 0.2.5 LANGUAGES C)
+project(sniffit_ng VERSION 0.2.6 LANGUAGES C)
 
 include(GNUInstallDirs)
 
@@ -142,9 +142,16 @@ add_library(sniffit_arp_ui STATIC src/arp_ui.c)
 target_include_directories(sniffit_arp_ui PUBLIC include)
 target_link_libraries(sniffit_arp_ui PUBLIC sniffit_arp PkgConfig::NCURSESW)
 
+add_library(sniffit_stp_state STATIC src/stp_state.c)
+add_library(sniffit_lacp_state STATIC src/lacp_state.c)
+add_library(sniffit_routing_state STATIC src/routing_state.c)
+target_include_directories(sniffit_lacp_state PUBLIC include)
+target_include_directories(sniffit_routing_state PUBLIC include)
+target_include_directories(sniffit_stp_state PUBLIC include)
+
 add_library(sniffit_monitor STATIC src/monitor.c)
 target_include_directories(sniffit_monitor PUBLIC include)
-target_link_libraries(sniffit_monitor PUBLIC sniffit_capture sniffit_flow sniffit_ipv6_reassembly)
+target_link_libraries(sniffit_monitor PUBLIC sniffit_capture sniffit_flow sniffit_ipv6_reassembly sniffit_stp_state sniffit_lacp_state sniffit_routing_state)
 
 add_library(sniffit_payload_log STATIC src/payload_log.c)
 target_include_directories(sniffit_payload_log PUBLIC include)
@@ -450,13 +457,40 @@ if(BUILD_TESTING)
     endif()
 
     add_executable(test_monitor tests/test_monitor.c)
-    target_link_libraries(test_monitor PRIVATE sniffit_monitor)
+    target_link_libraries(test_monitor PRIVATE sniffit_monitor sniffit_stp_state)
     if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(test_monitor PRIVATE
             -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
         )
     endif()
     add_test(NAME monitor_pipeline COMMAND test_monitor)
+
+    add_executable(test_stp_state tests/test_stp_state.c)
+    target_link_libraries(test_stp_state PRIVATE sniffit_stp_state)
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(test_stp_state PRIVATE
+            -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
+        )
+    endif()
+    add_test(NAME stp_state COMMAND test_stp_state)
+
+    add_executable(test_lacp_state tests/test_lacp_state.c)
+    target_link_libraries(test_lacp_state PRIVATE sniffit_lacp_state)
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(test_lacp_state PRIVATE
+            -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
+        )
+    endif()
+    add_test(NAME lacp_state COMMAND test_lacp_state)
+
+    add_executable(test_routing_state tests/test_routing_state.c)
+    target_link_libraries(test_routing_state PRIVATE sniffit_routing_state)
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(test_routing_state PRIVATE
+            -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
+        )
+    endif()
+    add_test(NAME routing_state COMMAND test_routing_state)
 
     add_executable(test_payload_log tests/test_payload_log.c)
     target_link_libraries(test_payload_log PRIVATE sniffit_payload_log)
@@ -633,7 +667,7 @@ set(CPACK_PACKAGE_NAME "sniffit-ng")
 set(CPACK_PACKAGE_VENDOR "Sniffit NG contributors")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Defensive network protocol monitor")
 set(CPACK_PACKAGE_DESCRIPTION
-    "Sniffit NG provides a general flow monitor and shared-core DNS, mDNS, LAN IPv4, routing, and scan-capture profiles, plus the separate arpwatch-ng-tui ARP monitor.")
+    "Sniffit NG provides a general flow monitor and shared-core DNS, mDNS, LAN IPv4, routing, tunnel, and scan-capture profiles, bounded protocol state summaries, and the separate arpwatch-ng-tui ARP monitor.")
 set(CPACK_PACKAGE_LICENSE "Apache-2.0")
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
 set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})

@@ -12,6 +12,14 @@
 static unsigned int protocol_extension_calls;
 static unsigned int http_extension_calls;
 
+static void write_be32(uint8_t *bytes, uint32_t value)
+{
+    bytes[0] = (uint8_t)(value >> 24);
+    bytes[1] = (uint8_t)(value >> 16);
+    bytes[2] = (uint8_t)(value >> 8);
+    bytes[3] = (uint8_t)value;
+}
+
 bool sn_http_decode_extension(const uint8_t *payload,
                               size_t payload_length,
                               char *output,
@@ -1438,10 +1446,13 @@ static void test_dhcp6_decoder(void)
     relay[37] = 0U;
     assert(sn_decode_dhcp6(relay, sizeof(relay), output, sizeof(output)));
     assert(strstr(output, "DHCPv6 RELAY-FORW hop=3") != NULL);
+    assert(strstr(output, "relay-depth=4") != NULL);
     assert(strstr(output, "relay-options=1") != NULL);
 
     relay[36] = 0U;
     relay[37] = 1U;
+    relay[1] = 4U;
+    assert(!sn_decode_dhcp6(relay, sizeof(relay), output, sizeof(output)));
     assert(!sn_decode_dhcp6(relay, sizeof(relay), output, sizeof(output)));
 
     assert(!sn_decode_dhcp6(solicit, 3U, output, sizeof(output)));
@@ -1450,12 +1461,17 @@ static void test_dhcp6_decoder(void)
 
 static void test_ospf3_decoder(void)
 {
-    uint8_t ospfv3[16] = {3U, 1U, 0U, 16U, 0xc0U, 0U, 0x02U, 0x01U,
+    uint8_t ospfv3[44] = {3U, 1U, 0U, 44U, 0xc0U, 0U, 0x02U, 0x01U,
                           0U, 0U, 0U, 0U, 0x01U, 0U, 0x12U, 0x34U};
     char output[256];
 
+    ospfv3[16] = 0U; ospfv3[17] = 0U; ospfv3[18] = 0U; ospfv3[19] = 1U;
+    ospfv3[20] = 1U; ospfv3[22] = 0U; ospfv3[23] = 10U;
+    ospfv3[24] = 0U; ospfv3[25] = 40U;
     assert(sn_decode_ospf3(ospfv3, sizeof(ospfv3), output, sizeof(output)));
-    assert(strstr(output, "OSPFv3 Hello length=16") != NULL);
+    assert(strstr(output, "OSPFv3 Hello length=44") != NULL);
+    assert(strstr(output, "interface=1 priority=1") != NULL);
+    assert(strstr(output, "neighbors=2") != NULL);
     assert(strstr(output, "router=0xc0000201 area=0x00000000") != NULL);
     assert(strstr(output, "instance=1 checksum=0x1234") != NULL);
 
@@ -1463,7 +1479,7 @@ static void test_ospf3_decoder(void)
     assert(!sn_decode_ospf3(ospfv3, sizeof(ospfv3), output, sizeof(output)));
     ospfv3[1] = 1U;
     ospfv3[2] = 0U;
-    ospfv3[3] = 15U;
+    ospfv3[3] = 43U;
     assert(!sn_decode_ospf3(ospfv3, sizeof(ospfv3), output, sizeof(output)));
     assert(!sn_decode_ospf3(ospfv3, 15U, output, sizeof(output)));
 }
@@ -1524,23 +1540,254 @@ static void test_stp_rstp_decoders(void)
     assert(!sn_decode_stp(bpdu, 34U, output, sizeof(output)));
 }
 
+static void test_lldp_tlv_summary(void)
+{
+    const uint8_t lldp[] = {
+        0x02, 0x07, 4U, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55,
+        0x04, 0x05, 5U, 'e', 'n', '0', '1',
+        0x06, 0x02, 0x00, 120U,
+        0x00, 0x00
+    };
+    char output[SN_PACKET_DECODE_TEXT_CAPACITY];
+
+    assert(sn_decode_lldp(lldp, sizeof(lldp), output, sizeof(output)));
+    assert(strstr(output,
+                  "LLDP TLVs=4 chassis-subtype=4") != NULL);
+    assert(strstr(output,
+                  "chassis-id=00:11:22:33:44:55") != NULL);
+    assert(strstr(output,
+                  "port-id=en01") != NULL);
+
+    assert(!sn_decode_lldp(lldp, 2U, output, sizeof(output)));
+    assert(output[0] == '\0');
+
+    uint8_t truncated[sizeof(lldp)] = {0};
+    memcpy(truncated, lldp, sizeof(lldp));
+    truncated[1] = 0x08U;
+    assert(!sn_decode_lldp(truncated, sizeof(truncated), output, sizeof(output)));
+
+    uint8_t missing_end[sizeof(lldp) - 2U] = {0};
+    memcpy(missing_end, lldp, sizeof(missing_end));
+    assert(!sn_decode_lldp(missing_end, sizeof(missing_end), output, sizeof(output)));
+
+    uint8_t wrong_ttl[sizeof(lldp)] = {0};
+    memcpy(wrong_ttl, lldp, sizeof(lldp));
+    wrong_ttl[15] = 0x06U;
+    wrong_ttl[16] = 0x01U;
+    assert(!sn_decode_lldp(wrong_ttl, sizeof(wrong_ttl), output, sizeof(output)));
+}
+
+static void test_cdp_and_lacp_fixed_headers(void)
+{
+    const uint8_t cdp[] = {
+        0xaaU, 0xaaU, 0x03U, 0U, 0U, 0x0cU, 0x20U, 0U,
+        2U, 120U, 0x12U, 0x34U,
+        0U, 1U, 0U, 10U, 'r', 'o', 'u', 't', 'e', 'r'
+    };
+    char output[SN_PACKET_DECODE_TEXT_CAPACITY];
+
+    assert(sn_decode_cdp(cdp, sizeof(cdp), output, sizeof(output)));
+    assert(strstr(output, "CDP version=2 ttl=120") != NULL);
+
+    assert(!sn_decode_cdp(cdp, 11U, output, sizeof(output)));
+    assert(output[0] == '\0');
+
+    uint8_t bad_cdp[sizeof(cdp)] = {0};
+    memcpy(bad_cdp, cdp, sizeof(cdp));
+    bad_cdp[15] = 3U;
+    assert(!sn_decode_cdp(bad_cdp, sizeof(bad_cdp), output, sizeof(output)));
+
+    uint8_t lacp[60] = {0};
+    lacp[0] = 1U;
+    lacp[1] = 1U;
+    lacp[2] = 1U; lacp[3] = 20U;
+    lacp[14] = 0U; lacp[15] = 100U;
+    lacp[19] = 0x3dU;
+    lacp[22] = 2U; lacp[23] = 20U;
+    lacp[34] = 0U; lacp[35] = 200U;
+    lacp[39] = 0x45U;
+    lacp[42] = 3U; lacp[43] = 16U;
+    lacp[58] = 0U; lacp[59] = 0U;
+
+    assert(sn_decode_lacp(lacp, sizeof(lacp), output, sizeof(output)));
+    assert(strstr(output, "LACP actor-key=100 partner-key=200") != NULL);
+    assert(strstr(output, "actor-state=0x3d partner-state=0x45") != NULL);
+
+    uint8_t padded_lacp[124] = {0};
+    memcpy(padded_lacp, lacp, 60U);
+    assert(sn_decode_lacp(padded_lacp, sizeof(padded_lacp), output, sizeof(output)));
+
+    lacp[0] = 2U;
+    assert(!sn_decode_lacp(lacp, sizeof(lacp), output, sizeof(output)));
+    assert(!sn_decode_lacp(lacp, 59U, output, sizeof(output)));
+}
+
+static void test_rip_fixed_header(void)
+{
+    uint8_t rip[24] = {0};
+    char output[SN_PACKET_DECODE_TEXT_CAPACITY];
+
+    rip[0] = 2U;
+    rip[1] = 2U;
+    rip[4] = 0U;
+    rip[5] = 2U;
+    rip[23] = 16U;
+
+    assert(sn_decode_rip(rip, sizeof(rip), output, sizeof(output)));
+    assert(strstr(output, "RIP Response version=2 entries=1") != NULL);
+
+    rip[1] = 3U;
+    assert(!sn_decode_rip(rip, sizeof(rip), output, sizeof(output)));
+    rip[1] = 2U;
+    rip[2] = 1U;
+    assert(!sn_decode_rip(rip, sizeof(rip), output, sizeof(output)));
+    rip[2] = 0U;
+    rip[23] = 17U;
+    assert(!sn_decode_rip(rip, sizeof(rip), output, sizeof(output)));
+}
+
+static void test_ssh_kexinit_offer(void)
+{
+    uint8_t kex[256] = {0};
+    char output[SN_PACKET_DECODE_TEXT_CAPACITY];
+
+    write_be32(kex, sizeof(kex) - 4U);
+    kex[4] = 4U;
+    kex[5] = 20U;
+
+    size_t cursor = 22U;
+    const char *lists[] = {
+        "curve25519-sha256", "ssh-ed25519", "chacha20-poly1305@openssh.com",
+        "chacha20-poly1305@openssh.com", "hmac-sha2-256", "hmac-sha2-256",
+        "none", "none", "", ""
+    };
+    for (size_t index = 0U; index < 10U; ++index) {
+        uint32_t list_length = (uint32_t)strlen(lists[index]);
+        kex[cursor] = (uint8_t)(list_length >> 24);
+        kex[cursor + 1U] = (uint8_t)(list_length >> 16);
+        kex[cursor + 2U] = (uint8_t)(list_length >> 8);
+        kex[cursor + 3U] = (uint8_t)list_length;
+        memcpy(kex + cursor + 4U, lists[index], list_length);
+        cursor += 4U + list_length;
+    }
+
+    assert(cursor <= sizeof(kex));
+    assert(sn_decode_ssh_kexinit(kex, sizeof(kex), output, sizeof(output)));
+    assert(strstr(output, "SSH KEXINIT kex=curve25519-sha256") != NULL);
+    assert(strstr(output, "hostkey=ssh-ed25519") != NULL);
+
+    kex[5] = 21U;
+    assert(!sn_decode_ssh_kexinit(kex, sizeof(kex), output, sizeof(output)));
+    assert(!sn_decode_ssh_kexinit(kex, 21U, output, sizeof(output)));
+}
+
+static void test_routing_gateway_fixed_headers(void)
+{
+    char output[SN_PACKET_DECODE_TEXT_CAPACITY];
+    uint8_t isis[27] = {0};
+    uint8_t hsrp[20] = {0};
+    uint8_t glbp[20] = {0};
+
+    isis[0] = 0x83U; isis[1] = 27U; isis[2] = 1U;
+    isis[3] = 0U; isis[4] = 16U; isis[5] = 1U;
+    assert(sn_decode_isis(isis, sizeof(isis), output, sizeof(output)));
+    assert(strstr(output, "IS-IS fixed-header=27 PDU-type=16") != NULL);
+    isis[0] = 0U;
+    assert(!sn_decode_isis(isis, sizeof(isis), output, sizeof(output)));
+
+    hsrp[0] = 0U; hsrp[1] = 0U; hsrp[2] = 4U;
+    hsrp[5] = 100U; hsrp[6] = 7U;
+    hsrp[16] = 192U; hsrp[17] = 0U; hsrp[18] = 2U; hsrp[19] = 1U;
+    assert(sn_decode_hsrp(hsrp, sizeof(hsrp), output, sizeof(output)));
+    assert(strstr(output, "HSRPv1 opcode=0 state=4 priority=100 group=7") != NULL);
+    hsrp[1] = 3U;
+    assert(!sn_decode_hsrp(hsrp, sizeof(hsrp), output, sizeof(output)));
+
+    glbp[0] = 1U; glbp[1] = 1U; glbp[2] = 10U;
+    glbp[4] = 100U; glbp[5] = 3U;
+    assert(sn_decode_glbp(glbp, sizeof(glbp), output, sizeof(output)));
+    assert(strstr(output, "GLBP version=1 type=1 group=10") != NULL);
+    glbp[0] = 0U;
+    assert(!sn_decode_glbp(glbp, sizeof(glbp), output, sizeof(output)));
+}
+
+static void test_mpls_label_stack(void)
+{
+    uint8_t mpls[12] = {0};
+    char output[SN_PACKET_DECODE_TEXT_CAPACITY];
+
+    mpls[0] = 0x10U; mpls[1] = 0x00U; mpls[2] = 0x00U; mpls[3] = 0x40U;
+    mpls[4] = 0x20U; mpls[5] = 0x00U; mpls[6] = 0x00U; mpls[7] = 0x40U;
+    mpls[8] = 0x20U; mpls[9] = 0x00U; mpls[10] = 0x00U; mpls[11] = 0x40U;
+
+    assert(!sn_decode_mpls(mpls, sizeof(mpls), output, sizeof(output)));
+
+    mpls[8] = 0x20U; mpls[9] = 0x00U; mpls[10] = 0x01U; mpls[11] = 0x41U;
+    assert(sn_decode_mpls(mpls, sizeof(mpls), output, sizeof(output)));
+    assert(strstr(output, "MPLS labels=3") != NULL);
+}
+
+static void test_tunnel_fixed_headers(void)
+{
+    char output[SN_PACKET_DECODE_TEXT_CAPACITY];
+    uint8_t ipip[20] = {0x45U}; ipip[9] = 4U;
+    uint8_t vxlan[8] = {0x08U,0U,0U,0U,0U,0U,0x12U,0x34U};
+    uint8_t geneve[12] = {0U,0U,0U,0U,0U,0U,0x12U,0x34U};
+
+    assert(sn_decode_ipip(ipip, sizeof(ipip), output, sizeof(output)));
+    assert(strstr(output, "IP-in-IP") != NULL);
+    assert(sn_decode_vxlan(vxlan, sizeof(vxlan), output, sizeof(output)));
+    assert(strstr(output, "VXLAN VNI=4660") != NULL);
+    assert(sn_decode_geneve(geneve, sizeof(geneve), output, sizeof(output)));
+    assert(strstr(output, "Geneve VNI=4660") != NULL);
+
+    vxlan[0] = 0U;
+    assert(!sn_decode_vxlan(vxlan, sizeof(vxlan), output, sizeof(output)));
+    geneve[0] = 0x40U;
+    assert(!sn_decode_geneve(geneve, sizeof(geneve), output, sizeof(output)));
+}
+
 static void test_protocol_placeholders_are_inert(void)
 {
-    typedef bool (*placeholder_decoder)(const uint8_t *, size_t, char *, size_t);
-    static const placeholder_decoder decoders[] = {
-        sn_decode_lldp, sn_decode_cdp,
-        sn_decode_lacp, sn_decode_isis,
-        sn_decode_rip, sn_decode_hsrp, sn_decode_glbp, sn_decode_mpls,
-        sn_decode_ipip, sn_decode_vxlan, sn_decode_geneve
-    };
-    uint8_t bytes[4] = {0U, 1U, 2U, 3U};
-    char output[16];
+    (void)0;
+}
 
-    for (size_t index = 0U; index < sizeof(decoders) / sizeof(decoders[0]); ++index) {
-        memset(output, 'x', sizeof(output));
-        assert(!decoders[index](bytes, sizeof(bytes), output, sizeof(output)));
-        assert(output[0] == '\0');
-    }
+static void test_ospf_lsa_update_sections(void)
+{
+    uint8_t ospf2[32] = {2U, 4U, 0U, 32U, 192U, 0U, 2U, 1U,
+                         0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U};
+    uint8_t ospf3[40] = {3U, 4U, 0U, 40U, 192U, 0U, 2U, 1U,
+                         0U, 0U, 0U, 0U, 1U, 0U, 0U, 0U};
+    char output[SN_PACKET_DECODE_TEXT_CAPACITY];
+
+    ospf2[24] = 0U; ospf2[25] = 0U; ospf2[26] = 0U; ospf2[27] = 2U;
+    assert(sn_decode_ospf2(ospf2, sizeof(ospf2), output, sizeof(output)));
+    assert(strstr(output, "Link-state update") != NULL);
+    assert(strstr(output, "lsa-advertisements=2") != NULL);
+
+    assert(sn_decode_ospf3(ospf3, sizeof(ospf3), output, sizeof(output)));
+    assert(strstr(output, "lsa-headers=1") != NULL);
+
+    ospf2[3] = 27U;
+    assert(!sn_decode_ospf2(ospf2, sizeof(ospf2), output, sizeof(output)));
+}
+
+static void test_bgp_update_sections(void)
+{
+    uint8_t update[29] = {0xffU};
+    char output[SN_PACKET_DECODE_TEXT_CAPACITY];
+
+    for (size_t index = 1U; index < 16U; ++index) update[index] = 0xffU;
+    update[16] = 0U; update[17] = 29U; update[18] = 2U;
+    update[19] = 0U; update[20] = 5U;
+    update[21] = 24U; update[22] = 192U; update[23] = 0U; update[24] = 2U; update[25] = 0U;
+    update[26] = 0U; update[27] = 0U; update[28] = 0U;
+
+    assert(sn_decode_bgp(update, sizeof(update), output, sizeof(output)));
+    assert(strstr(output, "BGP UPDATE") != NULL);
+
+    update[19] = 0U; update[20] = 0xffU;
+    assert(!sn_decode_bgp(update, sizeof(update), output, sizeof(output)));
 }
 
 static void test_ipv4_routing_summaries(void)
@@ -1574,6 +1821,8 @@ static void test_ipv4_routing_summaries(void)
 
 int main(void)
 {
+    test_bgp_update_sections();
+    test_ospf_lsa_update_sections();
     test_ipv4_routing_summaries();
     test_tainted_extension_gate_and_output_sanitizing();
     test_protocol_mode_selects_extension_or_simplified_decoder();
@@ -1604,6 +1853,13 @@ int main(void)
     test_ospf3_decoder();
     test_ripng_decoder();
     test_stp_rstp_decoders();
+    test_lldp_tlv_summary();
+    test_cdp_and_lacp_fixed_headers();
+    test_rip_fixed_header();
+    test_routing_gateway_fixed_headers();
+    test_mpls_label_stack();
+    test_tunnel_fixed_headers();
+    test_ssh_kexinit_offer();
     test_protocol_placeholders_are_inert();
     puts("protocol decoder tests passed");
     return 0;

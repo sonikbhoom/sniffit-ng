@@ -4,6 +4,9 @@
 #include "sniffit_ng/capture.h"
 #include "sniffit_ng/flow.h"
 #include "sniffit_ng/ipv6_reassembly.h"
+#include "sniffit_ng/stp_state.h"
+#include "sniffit_ng/lacp_state.h"
+#include "sniffit_ng/routing_state.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -15,6 +18,9 @@
 #define SN_MONITOR_FULL_DECODE_PACKET_CAPACITY 65535U
 #define SN_MONITOR_SSH_HEADER_HISTORY_CAPACITY 8U
 #define SN_MONITOR_SSH_HEADER_PACKET_CAPACITY 144U
+#define SN_MONITOR_SSH_IDENTIFICATION_CAPACITY 256U
+#define SN_MONITOR_SSH_BANNER_STREAM_CAPACITY 255U
+#define SN_MONITOR_SSH_BANNER_STREAM_COUNT 8U
 
 struct sn_full_decode_record {
     bool active;
@@ -41,7 +47,17 @@ struct sn_ssh_header_record {
     size_t ipv4_offset;
     size_t ipv4_header_length;
     size_t tcp_header_length;
+    char ssh_identification[SN_MONITOR_SSH_IDENTIFICATION_CAPACITY];
+    char ssh_kex_offer[SN_MONITOR_SSH_IDENTIFICATION_CAPACITY];
     uint8_t bytes[SN_MONITOR_SSH_HEADER_PACKET_CAPACITY];
+};
+
+struct sn_ssh_banner_stream {
+    bool active;
+    struct sn_flow_endpoint endpoints[2];
+    struct timeval timestamp;
+    size_t length;
+    uint8_t bytes[SN_MONITOR_SSH_BANNER_STREAM_CAPACITY];
 };
 
 struct sn_monitor_stats {
@@ -103,6 +119,12 @@ struct sn_monitor_event {
 struct sn_monitor {
     struct sn_flow_table flows;
     struct sn_ipv6_reassembly_table ipv6_reassembly;
+    struct sn_stp_state stp_state;
+    struct sn_lacp_state lacp_state;
+    struct sn_rip_state rip_state;
+    struct sn_isis_state isis_state;
+    struct sn_hsrp_state hsrp_state;
+    struct sn_glbp_state glbp_state;
     struct sn_monitor_stats stats;
     struct sn_monitor_event events[SN_MONITOR_EVENT_CAPACITY];
     size_t event_head;
@@ -120,6 +142,8 @@ struct sn_monitor {
     size_t ssh_header_next;
     size_t ssh_header_count;
     uint64_t ssh_header_sequence;
+    struct sn_ssh_banner_stream ssh_banner_streams[
+        SN_MONITOR_SSH_BANNER_STREAM_COUNT];
     bool ssh_header_view_enabled;
 };
 
@@ -143,6 +167,15 @@ const struct sn_full_decode_record *sn_monitor_full_decode_at(
     size_t chronological_index);
 
 void sn_monitor_clear_ssh_header_view(struct sn_monitor *monitor);
+
+void sn_monitor_clear_stp_state(struct sn_monitor *monitor);
+const struct sn_stp_state *sn_monitor_stp_state(const struct sn_monitor *monitor);
+void sn_monitor_clear_lacp_state(struct sn_monitor *monitor);
+const struct sn_lacp_state *sn_monitor_lacp_state(const struct sn_monitor *monitor);
+const struct sn_rip_state *sn_monitor_rip_state(const struct sn_monitor *monitor);
+const struct sn_isis_state *sn_monitor_isis_state(const struct sn_monitor *monitor);
+const struct sn_hsrp_state *sn_monitor_hsrp_state(const struct sn_monitor *monitor);
+const struct sn_glbp_state *sn_monitor_glbp_state(const struct sn_monitor *monitor);
 
 size_t sn_monitor_ssh_header_count(const struct sn_monitor *monitor);
 

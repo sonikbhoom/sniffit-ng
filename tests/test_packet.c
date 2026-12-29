@@ -516,6 +516,14 @@ static void test_non_ip_ethernet_protocol_classification(void)
                                        &view) == SN_PACKET_OK);
     assert(view.protocol == SN_NON_IP_LACP);
 
+    write_be16(frame + 12U, 0x0026U);
+    frame[14] = 0xfeU;
+    frame[15] = 0xfeU;
+    frame[16] = 0x03U;
+    assert(sn_packet_parse_link_non_ip(frame, 24U, SN_PACKET_LINK_ETHERNET,
+                                       &view) == SN_PACKET_OK);
+    assert(view.protocol == SN_NON_IP_ISIS);
+
     write_be16(frame + 12U, 0x8100U);
     write_be16(frame + 16U, 0x88ccU);
     assert(sn_packet_parse_link_non_ip(frame, 24U, SN_PACKET_LINK_ETHERNET,
