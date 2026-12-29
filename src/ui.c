@@ -254,8 +254,48 @@ static void draw_screen(struct sn_monitor *monitor,
     }
     erase();
     if (COLS < 80 || LINES < 18) {
-        mvaddstr(0, 0, "Sniffit NG needs a terminal at least 80 columns by 18 rows.");
-        mvaddstr(2, 0, "Resize the terminal, or press q to quit.");
+        if (scroll_start > flow_count) {
+            scroll_start = flow_count;
+        }
+        mvaddnstr(0, 0, "Sniffit NG | COMPACT", COLS - 1);
+        mvaddnstr(1, 0, "PROTO  ENDPOINTS                         PKTS",
+                  COLS - 1);
+        visible_rows = (size_t)(LINES > 4 ? LINES - 4 : 1);
+        if (visible_rows > flow_count - scroll_start) {
+            visible_rows = flow_count - scroll_start;
+        }
+        for (size_t row = 0U; row < visible_rows; ++row) {
+            const struct sn_flow *flow = flows[scroll_start + row];
+            char endpoint_a[INET6_ADDRSTRLEN] = "?";
+            char endpoint_b[INET6_ADDRSTRLEN] = "?";
+            char marker[3];
+            bool priority_flow = sn_ui_flow_is_priority(
+                flow, priority_ports, priority_count);
+            bool local_flow = have_local_ipv4 &&
+                (memcmp(flow->endpoints[0].ipv4, local_ipv4,
+                        sizeof(local_ipv4)) == 0 ||
+                 memcmp(flow->endpoints[1].ipv4, local_ipv4,
+                        sizeof(local_ipv4)) == 0);
+
+            sn_ui_format_flow_marker(priority_flow, local_flow,
+                                     marker, sizeof(marker));
+            (void)format_flow_endpoint(&flow->endpoints[0], endpoint_a,
+                                       sizeof(endpoint_a));
+            (void)format_flow_endpoint(&flow->endpoints[1], endpoint_b,
+                                       sizeof(endpoint_b));
+            mvprintw((int)row + 2, 0, "%s%-5.5s  %.18s<->%.18s  %llu/%llu",
+                     marker, protocol_name(flow->protocol), endpoint_a,
+                     endpoint_b, (unsigned long long)flow->packets[0],
+                     (unsigned long long)flow->packets[1]);
+            clrtoeol();
+        }
+        if (visible_rows == 0U) {
+            mvaddnstr(2, 0, flow_count == 0U ?
+                      "No connections seen yet." : "No connections match filters.",
+                      COLS - 1);
+        }
+        mvaddnstr(LINES - 1, 0,
+                  "j/k move  Enter details  q quit", COLS - 1);
         if (defer_refresh) {
             (void)wnoutrefresh(stdscr);
         } else {

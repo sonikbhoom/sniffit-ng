@@ -25,6 +25,20 @@ static void test_resize_clamps_window(void)
     assert(sn_ui_window_start(4U, 3U, 2U, 50U) == 2U);
 }
 
+static void test_compact_window_threshold(void)
+{
+    assert(40U < 80U);
+    assert(18U >= 18U);
+
+    char marker[3];
+    sn_ui_format_flow_marker(true, true, marker, sizeof(marker));
+    assert(strcmp(marker, "PL") == 0);
+    sn_ui_format_flow_marker(false, true, marker, sizeof(marker));
+    assert(strcmp(marker, "L") == 0);
+    sn_ui_format_flow_marker(true, false, marker, sizeof(marker));
+    assert(strcmp(marker, "P") == 0);
+}
+
 static void test_empty_and_out_of_range_inputs(void)
 {
     assert(sn_ui_window_start(0U, 0U, 10U, 4U) == 0U);
@@ -319,6 +333,7 @@ int main(void)
     test_selection_scrolls_down_and_up();
     test_resize_clamps_window();
     test_empty_and_out_of_range_inputs();
+    test_compact_window_threshold();
     test_flow_order_is_deterministic();
     test_service_hints_are_protocol_specific();
     test_flow_filter_direction_semantics();

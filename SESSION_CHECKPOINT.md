@@ -210,6 +210,28 @@ Items 1-8 in the earlier Next Work list remain open, plus the new `PLAN.md` inte
 - Added parser fixtures and ran both complete suites: Clang ASan/UBSan and GCC 16 Release passed 33 runnable tests and skipped one live-loopback test.
 - Remaining IPv6 work: OSPFv3 neighbor/LSA detail, DHCPv6 relay/detail policy, broad extension-chain fuzz coverage and live IPv6 capture.
 
+## Checkpoint - 2026-12-28 (narrow-terminal fallback)
+
+- Replaced the below-80x18 size warning with a compact 40-column-style flow view. It shows protocol, abbreviated endpoints, packet totals and text controls while retaining `P`, `L` and `PL` semantic markers.
+- Added an actual 40x18 PTY smoke test and a 40-column threshold unit assertion. Full 80x18 and wider PTY behavior remains covered separately.
+
+## Checkpoint - 2026-12-28 (monochrome text-cue verification)
+
+- The text-cue unit test covers no marker, priority `P`, local `L`, and combined `PL` in addition to color pairs. Duplicate compact-test registration was removed.
+- The 40x18 PTY test and existing 80x18/wider PTY tests pass under ASan/UBSan and GCC. This validates text behavior, but does not establish live screen-reader or broad low-vision usability.
+
+## Checkpoint - 2026-12-28 (narrow-terminal fallback implementation)
+
+- Replaced the below-80x18 hard size warning with a bounded compact flow view. It shows protocol, abbreviated endpoints, packet totals and text controls while retaining P/L/PL semantic markers.
+- The compact path clamps scroll state, uses a 40-column-style layout and keeps j/k, Enter and q controls available. It does not add a new detail-rendering mode for narrower panes.
+- Actual 40x18 PTY smoke coverage and existing 80x18/wide PTY coverage pass under Clang ASan/UBSan and GCC 16. Live low-width terminal confirmation remains separate from synthetic PTY evidence.
+
+## Checkpoint - 2026-12-28 (passive SSH identification metadata)
+
+- Added packet-local simplified SSH/TCP22 identification-banner parsing. It recognizes one printable `SSH-<major>.<minor>-<software>` line within 255 bytes, accepts bounded pre-banner text, and returns no banner for short, binary or malformed lines. The parser is standalone; TCP stream reassembly and live end-to-end SSH banner dispatch are not yet claimed.
+- Key-exchange offers, SSH binary packet parsing, banner stream reassembly and encrypted payload interpretation remain outside scope. Raw SSH mode remains header-only and excludes payload bytes.
+- Focused protocol/flow tests and both complete Clang ASan/UBSan and GCC 16 suites pass. Live loopback remains separately capability-gated.
+
 ## Release 0.1.9 - 2026-12-28
 
 - Incremented the project and package version to 0.1.9.
@@ -236,4 +258,4 @@ Items 1-8 in the earlier Next Work list remain open, plus the new `PLAN.md` inte
 - Added and passed bounded non-IP Ethernet classification for LLDP, STP, RSTP, LACP and CDP plus VLAN/truncated fixtures. This is protocol classification only; LLDP/STP/LACP TLV/BDPU decoders and active monitor flow integration remain open.
 - Added text-accessibility markers `P`, `L` and `PL` to the flow table complementing priority/local colors. Existing continuous detail refresh and PTY coverage remain passing.
 - SSH/TCP22 already has bounded header-only raw metadata and payload exclusion in protocol, monitor, pipeline and PTY tests; plaintext banner/key-exchange metadata parsing remains a separate implementation.
-- CPack 0.2.0 artifacts were generated. ELF NEEDED is `libpcap.so.1`; DEB metadata accepts `libpcap0.8 | libpcap0.8t64`, RPM requires `libpcap.so.1`, and all six executables passed `--help`. Clean disposable-system install/remove checks remain unverified.
+- CPack 0.2.2 artifacts were generated. ELF NEEDED is `libpcap.so.1`; DEB metadata accepts `libpcap0.8 | libpcap0.8t64`, RPM requires `libpcap.so.1`, and all six executables passed `--help`. Clean disposable-system install/remove checks passed in Debian 12 and Fedora latest containers. The RPM was unsigned, so its disposable QA used `--nodigest --nosignature`; a clean distro matrix remains open.

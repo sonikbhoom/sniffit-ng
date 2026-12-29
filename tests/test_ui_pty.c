@@ -909,6 +909,52 @@ int main(void)
     test_all_full_decode_cli_replay();
     test_scancap_cli_replay();
 
+    terminal_size.ws_row = 18U;
+    terminal_size.ws_col = 40U;
+    assert(pipe(trigger_pipe) == 0);
+    assert(pipe(acknowledgment_pipe) == 0);
+    assert(fcntl(trigger_pipe[0], F_SETFL, O_NONBLOCK) == 0);
+    child = forkpty(&master_fd, NULL, NULL, &terminal_size);
+    assert(child >= 0);
+    if (child == 0) {
+        struct sn_monitor *monitor = calloc(1U, sizeof(*monitor));
+        struct sn_network_info network_info = {.interface_name = "lo"};
+        struct ui_poll_context poll_context;
+        if (monitor == NULL) {
+            _exit(127);
+        }
+        (void)setenv("TERM", "xterm-256color", 1);
+        sn_monitor_init(monitor, UINT64_MAX);
+        poll_context = (struct ui_poll_context){
+            .monitor = monitor,
+            .trigger_fd = trigger_pipe[0],
+            .acknowledgment_fd = acknowledgment_pipe[1]
+        };
+        int result = sn_ui_run(monitor, &network_info, false, false,
+                               NULL, 0U, NULL, 0U,
+                               SN_UI_SERVICE_GENERAL,
+                               NULL, &poll_context);
+        sn_monitor_destroy(monitor);
+        free(monitor);
+        _exit(result);
+    }
+    (void)close(trigger_pipe[0]);
+    (void)close(acknowledgment_pipe[1]);
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "Sniffit NG | COMPACT", 2000));
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "PROTO  ENDPOINTS", 2000));
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "j/k move", 2000));
+    assert(write(master_fd, "q", 1U) == 1);
+    assert(waitpid(child, &child_status, 0) == child);
+    assert(WIFEXITED(child_status) && WEXITSTATUS(child_status) == 0);
+    assert(close(master_fd) == 0);
+    assert(close(trigger_pipe[1]) == 0);
+    assert(close(acknowledgment_pipe[0]) == 0);
+    output[0] = '\0';
+    output_length = 0U;
+
     terminal_size.ws_row = 45U;
     terminal_size.ws_col = 80U;
     assert(pipe(trigger_pipe) == 0);
