@@ -41,6 +41,70 @@ static bool append_hex(char *output,
     return true;
 }
 
+static bool format_ssh_line(const uint8_t *bytes, size_t line_start,
+                            size_t line_length, char *output,
+                            size_t output_capacity)
+{
+    char banner[256] = {0};
+    size_t copy_length;
+
+    if (line_length < 8U || bytes[line_start] != 'S' ||
+        bytes[line_start + 1U] != 'S' || bytes[line_start + 2U] != 'H' ||
+        bytes[line_start + 3U] != '-' ||
+        bytes[line_start + 4U] < '0' || bytes[line_start + 4U] > '9' ||
+        bytes[line_start + 5U] != '.' ||
+        bytes[line_start + 6U] < '0' || bytes[line_start + 6U] > '9' ||
+        bytes[line_start + 7U] != '-') {
+        return false;
+    }
+
+    copy_length = line_length < sizeof(banner) - 1U ?
+        line_length : sizeof(banner) - 1U;
+    for (size_t position = 0U; position < copy_length; ++position) {
+        unsigned char character = bytes[line_start + position];
+        if (character < 0x20U || character > 0x7eU) {
+            return false;
+        }
+        banner[position] = (char)character;
+    }
+    return sn_decode_result_fits(snprintf(output, output_capacity,
+        "SSH identification=%s", banner), output_capacity);
+}
+
+bool sn_decode_ssh_metadata(const uint8_t *bytes,
+                            size_t length,
+                            char *output,
+                            size_t output_capacity)
+{
+    size_t line_start = 0U;
+
+    if (output == NULL || output_capacity == 0U) {
+        return false;
+    }
+    output[0] = '\0';
+    if (bytes == NULL || length == 0U) {
+        return false;
+    }
+    if (length > 255U) {
+        length = 255U;
+    }
+
+    for (size_t index = 0U; index < length; ++index) {
+        if (bytes[index] == '\r' || bytes[index] == '\n') {
+            if (format_ssh_line(bytes, line_start, index - line_start,
+                                output, output_capacity)) {
+                return true;
+            }
+            line_start = index + 1U;
+        }
+    }
+    if (line_start < length) {
+        return format_ssh_line(bytes, line_start, length - line_start,
+                               output, output_capacity);
+    }
+    return false;
+}
+
 bool sn_decode_ssh_raw_headers(const struct sn_packet_view *packet,
                                char *output,
                                size_t output_capacity)

@@ -39,7 +39,15 @@ bool sn_decode_tcp(const struct sn_packet_view *packet,
         packet->payload_length != packet->transport_length - header_length) {
         return false;
     }
-    if ((source_port == 179U || destination_port == 179U) && !packet->more_fragments &&
+    if ((source_port == 22U || destination_port == 22U) &&
+        sn_decode_ssh_metadata(packet->payload, packet->payload_length,
+                               application, sizeof(application))) {
+        formatted_length = snprintf(output, output_capacity,
+                    "TCP %u->%u flags=0x%02x seq=%u ack=%u win=%u payload=%zu; %s",
+                    source_port, destination_port, tcp[13],
+                    read_be32(tcp + 4U), read_be32(tcp + 8U),
+                    read_be16(tcp + 14U), packet->payload_length, application);
+    } else if ((source_port == 179U || destination_port == 179U) && !packet->more_fragments &&
         sn_decode_bgp(packet->payload, packet->payload_length, output, output_capacity)) {
         return true;
     }

@@ -289,6 +289,33 @@ static void test_protocol_mode_selects_extension_or_simplified_decoder(void)
     assert(strstr(output, "SECURITY:") == NULL);
 }
 
+static void test_ssh_metadata_banner(void)
+{
+    static const uint8_t banner[] = "SSH-2.0-OpenSSH_9.6\\r\\n";
+    char output[256];
+
+    assert(sn_decode_ssh_metadata(banner, sizeof(banner) - 1U,
+                                  output, sizeof(output)));
+    assert(strstr(output, "SSH identification=SSH-2.0-OpenSSH_9.6") != NULL);
+
+    {
+        static const uint8_t prebanner[] =
+            "NOTICE: authorized access\r\nSSH-2.0-OpenSSH_9.6\r\n";
+        assert(sn_decode_ssh_metadata(prebanner, sizeof(prebanner) - 1U,
+                                      output, sizeof(output)));
+        assert(strstr(output, "SSH identification=SSH-2.0-OpenSSH_9.6") != NULL);
+    }
+
+    assert(!sn_decode_ssh_metadata((const uint8_t *)"NOT-SSH\\r\\n", 9U,
+                                   output, sizeof(output)));
+    assert(!sn_decode_ssh_metadata((const uint8_t *)"\\x00\\x00\\x00", 3U,
+                                   output, sizeof(output)));
+    assert(!sn_decode_ssh_metadata((const uint8_t *)"SSH-", 4U,
+                                   output, sizeof(output)));
+    assert(!sn_decode_ssh_metadata(NULL, 0U, output, sizeof(output)));
+
+}
+
 static void test_ssh_raw_mode_shows_headers_without_payload(void)
 {
     uint8_t ipv4_packet[44U] = {0};
@@ -1518,6 +1545,7 @@ int main(void)
     test_tainted_extension_gate_and_output_sanitizing();
     test_protocol_mode_selects_extension_or_simplified_decoder();
     test_ssh_raw_mode_shows_headers_without_payload();
+    test_ssh_metadata_banner();
     test_tcp_and_udp_metadata();
     test_ssdp_udp();
     test_telnet_negotiation_is_decoded_without_payload_text();

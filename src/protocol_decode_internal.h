@@ -30,6 +30,10 @@ bool sn_decode_telnet(const uint8_t *bytes,
 bool sn_decode_ssh_raw_headers(const struct sn_packet_view *packet,
                                char *output,
                                size_t output_capacity);
+bool sn_decode_ssh_metadata(const uint8_t *bytes,
+                            size_t length,
+                            char *output,
+                            size_t output_capacity);
 bool sn_decode_http(const uint8_t *bytes,
                     size_t length,
                     char *output,
