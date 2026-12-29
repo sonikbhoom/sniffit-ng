@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(sniffit_ng VERSION 0.2.3 LANGUAGES C)
+project(sniffit_ng VERSION 0.2.4 LANGUAGES C)
 
 include(GNUInstallDirs)
 
@@ -642,7 +642,8 @@ set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/sonikbhoom/sniffit-ng")
 set(CPACK_PACKAGE_DIRECTORY "${CMAKE_BINARY_DIR}/packages")
 set(CPACK_PACKAGE_FILE_NAME "${CPACK_PACKAGE_NAME}-${PROJECT_VERSION}-${CMAKE_SYSTEM_PROCESSOR}")
 set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
-
+set(SNIFFIT_NG_RPM_SIGNING_KEY "" CACHE STRING
+    "Optional GPG secret-key name used by scripts/sign-rpm-package.sh")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(CPACK_GENERATOR "RPM;DEB")
     set(CPACK_RPM_PACKAGE_RELEASE "1")
