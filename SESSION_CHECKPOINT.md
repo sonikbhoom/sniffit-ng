@@ -325,6 +325,12 @@ Items 1-8 in the earlier Next Work list remain open, plus the new `PLAN.md` inte
 - Debian 12: six executables passed install/--help/removal; ELF NEEDED is `libpcap.so.0.8` and highest observed GLIBC symbol is `GLIBC_2.34`.
 - Fedora latest: six executables passed install/--help/removal; ELF NEEDED is `libpcap.so.1`.
 
+## Live-loopback gate - 2026-12-30
+
+- The non-sanitized `test_capture_live` binary has `cap_net_raw=p`.
+- CTest `capture_live_loopback` passed in 0.11 seconds and observed both self-generated IPv4 and IPv6 UDP probes on `lo`.
+- This capability pass is separate from ASan/UBSan suites; sanitizer binaries remain without file capabilities.
+
 ## Package QA - 2026-12-29 (libpcap compatibility)
 
 - Target-native Debian 12 clean-container builds are supported by `scripts/test-package-matrix.sh --debian12`. The generated DEB uses `libpcap.so.0.8` and has a highest observed GLIBC requirement of 2.34.

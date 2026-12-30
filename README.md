@@ -138,7 +138,7 @@ ctest --test-dir build --output-on-failure
 sudo ./build/sniffit-ng --interface lo
 ```
 
-The Clang and GCC package suites register 37 tests. They pass with 36 runnable tests and the live loopback test skipped when capability is unavailable; a capability-enabled dual-stack loopback run exercises both IPv4 and IPv6 probes separately. The loopback test now checks both IPv4 and IPv6 probes when capability is available. Live loopback verification is not replaced by synthetic or replay tests.
+The Clang and GCC package suites register 37 tests. They pass with 36 runnable tests and the live loopback test skipped when capability is unavailable. The capability-enabled non-sanitized loopback probe passed 1/1 and observed both generated IPv4 and IPv6 UDP packets on lo; a capability-enabled dual-stack loopback run exercises both IPv4 and IPv6 probes separately. The loopback test now checks both IPv4 and IPv6 probes when capability is available. Live loopback verification is not replaced by synthetic or replay tests.
 
 `--inspect-pcap FILE` prints packet-by-packet capture lengths, timestamps, supported link-layer source metadata, IPv4 endpoint claims, TCP flags, and hexadecimal IPv4/TCP headers. It does not print packet payloads. The IPv4 source is not authenticated; Ethernet source addresses identify only the local link, and Ethernet pcaps do not record ingress versus egress direction. Linux cooked v1 records include their packet-type direction when available. TCP checksum values are shown but not validated. This is an offline diagnostic mode and does not alter or restart a live capture.
 
