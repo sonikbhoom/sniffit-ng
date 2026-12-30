@@ -2,18 +2,19 @@
 
 ## I'm impatient and want to get started right away!
 
-Install a C17 compiler, CMake 3.16 or newer, pkg-config, and libpcap, ncursesw, and libcurl development files. From the project root, configure and build a release executable:
+From the project root, run the build script. It detects whether the required C/CMake/pkg-config and library dependencies are present, prints any missing Fedora packages and the install command, and then configures, builds, and tests a release executable:
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
+./scripts/build-sniffit-ng.sh
 ```
 
-To run the tests after building:
+Use `--check` first if you only want to verify the dependencies:
 
 ```sh
-ctest --test-dir build --output-on-failure
+./scripts/build-sniffit-ng.sh --check
 ```
+
+The script supports Fedora now and includes package mappings for other Linux distributions and macOS. Run `./scripts/build-sniffit-ng.sh --help` for build options.
 
 ## Executive Summary
 
@@ -127,6 +128,10 @@ This repository is licensed under the Apache License 2.0; see [LICENSE](LICENSE)
 ## Build and test
 
 Requirements: C17 compiler, CMake 3.16 or newer, pkg-config, and libpcap, ncursesw, libcurl, and SQLite development files.
+
+`scripts/build-sniffit-ng.sh` checks for these by capability rather than by version: it looks for commands and pkg-config modules. It lists anything missing with this platform's package names and install command, then configures, builds and runs the tests. It never installs packages itself. Use `--check` to only report prerequisites. `--sanitize`, `--package`, `--build-type` and `--build-dir` are also available; see `--help`. Package mappings are verified on Fedora. Debian/Ubuntu names match the Debian 12 package matrix. openSUSE, Arch, Alpine and macOS (Homebrew) are mapped but untested; list them with `--list-platforms`.
+
+Manual build:
 
 ```sh
 cmake -S . -B build -DSNIFFIT_NG_ENABLE_SANITIZERS=ON
