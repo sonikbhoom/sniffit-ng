@@ -1,0 +1,18 @@
+#!/bin/sh
+# Only members of the sniffit group may run the capture programs.
+set -e
+
+if [ "$1" = configure ]; then
+    getent group sniffit >/dev/null || groupadd --system sniffit
+    for program in sniffit-ng sniffit-dns sniffit-lan sniffit-routing sniffit-scancap arpwatch-ng-tui; do
+        path=/usr/bin/$program
+        # An administrator's dpkg-statoverride wins.
+        if dpkg-statoverride --list "$path" >/dev/null 2>&1; then
+            continue
+        fi
+        chgrp sniffit "$path"
+        chmod 0750 "$path"
+        setcap cap_net_raw=p "$path" ||
+            echo "warning: cannot set CAP_NET_RAW on $path; live capture needs root" >&2
+    done
+fi

@@ -175,15 +175,17 @@ Done in 0.2.6.1: build mitigations, SLL and IPv6 payload logging, IPv6 CVE-2026-
 
 `scripts/test-package-matrix.sh` did not pass input to its containers, so it reported success without running anything until this date. Treat earlier results from the script as unverified. With the fix, Debian 12 and Fedora latest install checks passed.
 
+Done after 0.2.6.1: the README no longer claims summaries the application does not produce, the DEB sets the same capture permissions as the RPM, the long argument lists in `main.c` are now structures, and detail history rendering moved from `ui.c` to `ui_history.c`.
+
 Open:
 
 - Give IPv6 flows the general security advisories and include IPv6 in the priority-port log. CVE-2026-142748 detection covers both IP versions.
-- Connect the ARP, CDP, Geneve, IP-in-IP, IS-IS, LACP, LLDP, MPLS, RSTP, STP and VXLAN decoders to the application, or correct the README's claims.
+- Connect the ARP, CDP, Geneve, IP-in-IP, IS-IS, LACP, LLDP, MPLS, RSTP, STP and VXLAN decoders to the application.
+- Show the STP, LACP, IS-IS, RIP, HSRP and GLBP state that the monitor tracks.
 - Test the privilege drop under `sudo` and payload logging on a live PPP link.
 - Report or count fragments that payload logging omits.
 - Improve BGP, OSPF and SSH fuzz coverage.
-- Set capture permissions in the DEB, or keep documenting that it does not.
-- Replace the long argument lists in `main.c`, then split `ui.c`.
+- Split `ui.c` further; screen drawing, the detail view and the event loop still share one file.
 
 ## Project TODO Checklist
 
