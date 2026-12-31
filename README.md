@@ -28,6 +28,7 @@ Version 0.2.6 expands bounded protocol support across IPv6, non-IP Ethernet, rou
 
 - Hardened builds: PIE, stack protector, FORTIFY, full RELRO and immediate binding.
 - Payload logging now includes Linux cooked (SLL) and IPv6 traffic.
+- CVE-2026-142748 detection now covers IPv6, including packets with a Destination Options header.
 - `sudo` privileges are dropped before capture files are parsed.
 - The RPM restricts the capture programs to the `sniffit` group.
 - Added a fuzzer for the monitor, IPv6 reassembly and decoders.
