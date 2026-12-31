@@ -1,5 +1,6 @@
 #include "ui_internal.h"
 #include "sniffit_ng/scan_classify.h"
+#include "sniffit_ng/theme.h"
 #include "ui_history.h"
 
 #include <arpa/inet.h>
@@ -199,7 +200,7 @@ static void draw_detail_contents(struct ui_detail_context *context,
     if (flow->packets[0] == 0U && flow->packets[1] == 0U) {
         (void)werase(history);
         (void)werase(panel);
-        (void)box(panel, 0, 0);
+        sn_theme_box(panel);
         (void)mvwprintw(panel, 1, 2, "No connection selected.");
         refresh_detail_panel(panel, history, panel_x, context->history_top);
         return;
@@ -223,7 +224,8 @@ static void draw_detail_contents(struct ui_detail_context *context,
         *seen_full_decode_sequence = 0U;
     }
     (void)werase(panel);
-    (void)box(panel, 0, 0);
+    sn_theme_box(panel);
+    (void)wattrset(panel, sn_theme_attr(SN_ROLE_HEADER));
     if (flow->icmp_echo_session) {
         (void)mvwprintw(panel, 1, 2, "ICMP ECHO session | local host <-> ping targets");
     } else if (context->monitor->flows.scan_decode && flow->scan_kinds != 0U) {
@@ -245,6 +247,7 @@ static void draw_detail_contents(struct ui_detail_context *context,
                         context->monitor->ssh_header_view_enabled && sn_ui_flow_is_ssh(flow) ?
                             " | SSH HEADER VIEW" : "");
     }
+    (void)wattrset(panel, A_NORMAL);
     char endpoint_a_text[INET6_ADDRSTRLEN] = "?";
     char endpoint_b_text[INET6_ADDRSTRLEN] = "?";
     (void)sn_ui_format_endpoint(&flow->endpoints[0], endpoint_a_text,
@@ -378,6 +381,8 @@ void sn_ui_show_details(struct ui_detail_context *context,
     }
     (void)scrollok(history, true);
     (void)idlok(history, true);
+    sn_theme_background(panel);
+    sn_theme_background(history);
     context->history_top = -1;
     draw_detail_contents(context, &identity, panel, history, panel_x,
                          &seen_count, &seen_next,

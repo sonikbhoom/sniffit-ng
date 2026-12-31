@@ -1,34 +1,10 @@
 #include "ui_internal.h"
+#include "sniffit_ng/theme.h"
 
 #include <arpa/inet.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
-
-enum {
-    UI_COLOR_SSH_TELNET = 1,
-    UI_COLOR_LOCAL_ADDRESS
-};
-
-bool sn_ui_init_colors(void)
-{
-    short background = COLOR_BLACK;
-    short priority_color = COLOR_RED;
-    short local_address_color = COLOR_GREEN;
-
-    if (!has_colors() || start_color() == ERR) {
-        return false;
-    }
-    if (COLORS >= 256) {
-        priority_color = 131;
-        local_address_color = 65;
-    }
-    if (use_default_colors() != ERR) {
-        background = -1;
-    }
-    return init_pair(UI_COLOR_SSH_TELNET, priority_color, background) != ERR &&
-           init_pair(UI_COLOR_LOCAL_ADDRESS, local_address_color, background) != ERR;
-}
 
 size_t sn_ui_collect_flows(struct sn_monitor *monitor,
                            const struct sn_ui_flow_filter *filter,
@@ -163,8 +139,9 @@ static void draw_title_line(const char *title,
                             bool colors_enabled)
 {
     size_t visible_length = COLS > 1 ? (size_t)(COLS - 1) : 0U;
+    attr_t title_style = sn_theme_attr(SN_ROLE_TITLE);
 
-    attron(A_BOLD);
+    attrset(title_style);
     if (!colors_enabled || local_address_start == SIZE_MAX ||
         local_address_start >= visible_length || local_address_length == 0U) {
         mvaddnstr(0, 0, title, (int)visible_length);
@@ -179,18 +156,20 @@ static void draw_title_line(const char *title,
         if (prefix_length > 0U) {
             mvaddnstr(0, 0, title, (int)prefix_length);
         }
-        attroff(A_BOLD);
-        attrset(COLOR_PAIR(UI_COLOR_LOCAL_ADDRESS));
+        attrset(sn_theme_attr(SN_ROLE_TITLE_LOCAL));
         mvaddnstr(0, (int)local_address_start, title + local_address_start,
                   (int)address_length);
-        attrset(A_BOLD);
+        attrset(title_style);
         suffix_start = local_address_start + local_address_length;
         if (suffix_start < visible_length) {
             mvaddnstr(0, (int)suffix_start, title + suffix_start,
                       (int)(visible_length - suffix_start));
         }
     }
-    attroff(A_BOLD);
+    if (getcury(stdscr) == 0) {
+        sn_theme_end_line(stdscr, title_style);
+    }
+    attrset(A_NORMAL);
 }
 
 void sn_ui_draw_screen(struct sn_monitor *monitor,
@@ -307,10 +286,13 @@ void sn_ui_draw_screen(struct sn_monitor *monitor,
     }
     draw_title_line(title, local_address_start, local_address_length,
                     colors_enabled);
+    attrset(sn_theme_attr(SN_ROLE_HEADER));
     mvprintw(1, 0, "%-7s %-15s:%-5s <-> %-15s:%-5s %s",
              "MARKER", "ENDPOINT A", "PORT", "ENDPOINT B", "PORT",
              "PACKETS A>B/B>A");
-    mvhline(2, 0, ACS_HLINE, COLS);
+    sn_theme_end_line(stdscr, sn_theme_attr(SN_ROLE_HEADER));
+    attrset(A_NORMAL);
+    sn_theme_rule(stdscr, 2, 0, COLS);
 
     visible_rows = (size_t)(LINES - (show_stats ? 14 : 5));
     if (scroll_start > flow_count) {
@@ -333,12 +315,13 @@ void sn_ui_draw_screen(struct sn_monitor *monitor,
         bool endpoint_b_is_local = have_local_ipv4 &&
             memcmp(flow->endpoints[1].ipv4, local_ipv4, sizeof(local_ipv4)) == 0;
         bool selected_flow = flow_index == selected;
-        bool apply_flow_colors = colors_enabled && !selected_flow;
-        attr_t row_attributes = selected_flow ? A_REVERSE : A_NORMAL;
+        bool apply_flow_colors = colors_enabled && !selected_flow && !priority_flow;
         attr_t priority_attributes = colors_enabled && priority_flow ?
-            COLOR_PAIR(UI_COLOR_SSH_TELNET) : 0;
-        attr_t session_attributes = row_attributes |
-            priority_attributes;
+            sn_theme_attr(SN_ROLE_PRIORITY) : A_NORMAL;
+        /* A selected priority row reverses its own colour; two colour pairs cannot be combined. */
+        attr_t session_attributes = !selected_flow ? priority_attributes :
+            colors_enabled && priority_flow ? priority_attributes | A_REVERSE :
+                                              sn_theme_attr(SN_ROLE_SELECTED);
 
         (void)sn_ui_format_endpoint(&flow->endpoints[0], endpoint_a, sizeof(endpoint_a));
         if (flow->icmp_echo_session) {
@@ -353,23 +336,26 @@ void sn_ui_draw_screen(struct sn_monitor *monitor,
         attrset(session_attributes);
         mvprintw((int)row + 3, 0, "%-2.2s %-5.5s ", marker,
                  sn_ui_protocol_name(flow->protocol));
-        attrset(row_attributes | (priority_flow ? priority_attributes :
-                 (apply_flow_colors && endpoint_a_is_local ?
-                  COLOR_PAIR(UI_COLOR_LOCAL_ADDRESS) : 0)));
+        attrset(apply_flow_colors && endpoint_a_is_local ?
+                sn_theme_attr(SN_ROLE_LOCAL) : session_attributes);
         printw("%-15s", endpoint_a);
         attrset(session_attributes);
         printw(":%-5s <-> ", sn_ui_flow_port_text(flow, 0U, endpoint_a_port));
-        attrset(row_attributes | (priority_flow ? priority_attributes :
-                 (apply_flow_colors && endpoint_b_is_local ?
-                  COLOR_PAIR(UI_COLOR_LOCAL_ADDRESS) : 0)));
+        attrset(apply_flow_colors && endpoint_b_is_local ?
+                sn_theme_attr(SN_ROLE_LOCAL) : session_attributes);
         printw("%-15s", endpoint_b);
         attrset(session_attributes);
         printw(":%-5s %8llu/%-8llu",
                sn_ui_flow_port_text(flow, 1U, endpoint_b_port),
                (unsigned long long)flow->packets[0],
                (unsigned long long)flow->packets[1]);
+        if (selected_flow && getcury(stdscr) == (int)row + 3) {
+            sn_theme_end_line(stdscr, session_attributes);
+        } else {
+            attrset(A_NORMAL);
+            clrtoeol();
+        }
         attrset(A_NORMAL);
-        clrtoeol();
     }
     if (visible_rows == 0U) {
         mvaddstr(3, 0, flow_count == 0U ? "No connections seen yet." :
@@ -378,7 +364,7 @@ void sn_ui_draw_screen(struct sn_monitor *monitor,
 
     if (show_stats) {
         int stats_row = LINES - 11;
-        mvhline(stats_row - 1, 0, ACS_HLINE, COLS);
+        sn_theme_rule(stdscr, stats_row - 1, 0, COLS);
         mvprintw(stats_row, 0, "Packet totals: IP %llu  TCP %llu  UDP %llu  ICMP %llu",
                  (unsigned long long)monitor->stats.ipv4_packets,
                  (unsigned long long)monitor->stats.tcp_packets,
@@ -398,15 +384,17 @@ void sn_ui_draw_screen(struct sn_monitor *monitor,
     }
 
     draw_filter_line(filter);
-    attron(A_REVERSE);
+    attrset(sn_theme_attr(SN_ROLE_FOOTER));
     if (capture_status != NULL) {
         mvaddnstr(LINES - 1, 0, capture_status, COLS - 1);
     } else {
         mvaddstr(LINES - 1, 0,
              " j/k move  1-5 filter  f/F focus  Enter details  n stats  r reset  q quit ");
     }
-    clrtoeol();
-    attroff(A_REVERSE);
+    if (getcury(stdscr) == LINES - 1) {
+        sn_theme_end_line(stdscr, sn_theme_attr(SN_ROLE_FOOTER));
+    }
+    attrset(A_NORMAL);
     if (defer_refresh) {
         (void)wnoutrefresh(stdscr);
     } else {
