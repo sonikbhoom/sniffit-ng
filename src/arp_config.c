@@ -9,7 +9,7 @@
 #include <string.h>
 
 enum setting_type {
-    SETTING_DIRECTORY, SETTING_BOOL, SETTING_NUMBER, SETTING_CIDR, SETTING_IP_LIST
+    SETTING_DIRECTORY, SETTING_BOOL, SETTING_NUMBER, SETTING_CIDR, SETTING_IP_LIST, SETTING_THEME
 };
 
 struct setting {
@@ -26,6 +26,7 @@ struct setting {
 static const struct setting settings[] = {
     {"log_directory", SETTING_DIRECTORY, offsetof(struct sn_arp_config, log_directory)},
     {"tui", SETTING_BOOL, offsetof(struct sn_arp_config, tui)},
+    {"theme", SETTING_THEME, offsetof(struct sn_arp_config, theme)},
     {"packet_logging", SETTING_BOOL, ROTATION_OFFSET(packet_logging)},
     {"address_logging", SETTING_BOOL, ROTATION_OFFSET(address_logging)},
     {"packet_segment_bytes", SETTING_NUMBER, ROTATION_OFFSET(packet_segment_bytes)},
@@ -155,6 +156,13 @@ static bool assign_setting(struct sn_arp_config *config, const struct setting *s
             return false;
         }
         (void)snprintf((char *)field, SN_ARP_LOG_DIRECTORY_CAPACITY, "%s", value);
+        return true;
+    }
+    if (setting->type == SETTING_THEME) {
+        if (value[0] == '\0' || strlen(value) >= SN_ARP_THEME_CAPACITY) {
+            return false;
+        }
+        (void)snprintf((char *)field, SN_ARP_THEME_CAPACITY, "%s", value);
         return true;
     }
     if (setting->type == SETTING_BOOL) {

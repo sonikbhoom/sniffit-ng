@@ -108,6 +108,21 @@ Select a connection and press Enter to see details; Enter, `q` or `Esc` closes t
 
 The Sniffit frontend startup checklist defaults to four seconds and appears before live capture opens or replay begins. A spinner in the bottom row indicates the wait. Set `startup_delay_ms = 0` to suppress it, or use a value from 1 to 60000 for a timed display. Set `startup_wait_for_space = true` to wait for Space instead of a timeout; this overrides a zero delay. Space also dismisses the timed checklist early. These settings are config-only. Noninteractive or unsupported terminals skip the checklist and keep enabled-sensitive-feature warnings on stderr. Config acknowledgments and the separate recording confirmation are unchanged. The separate `arpwatch-ng-tui` uses its own startup behavior.
 
+#### Themes
+
+Four built-in themes change colours and borders. They change nothing else: layout, keys and markers stay the same.
+
+| Theme | Look |
+|---|---|
+| `simple` | The default. Your terminal's own background with plain lines. |
+| `cool` | Light background, soft blues and solid block borders. |
+| `neo` | Green on black; local addresses are bright and bold. |
+| `unicorn` | Pink, light blue, white and yellow on plum. |
+
+Choose one for a single run with `--theme neo`, or set `theme = neo` in the config file of `sniffit-ng` or `arpwatch-ng-tui`. `--theme` overrides the config. Themes look best on a 256-colour terminal; 8-colour terminals get a close substitute, and terminals without colour are unaffected.
+
+To add a theme, add one entry to the table in `src/theme.c` and its name to `SN_THEME_NAMES` in `include/sniffit_ng/theme.h`.
+
 #### Startup checklist settings
 
 The checklist reflects the effective settings for this run. Config options belong in the Sniffit NG config file; command-line-only controls are not config keys.

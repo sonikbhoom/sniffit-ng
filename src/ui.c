@@ -1,4 +1,5 @@
 #include "ui_internal.h"
+#include "sniffit_ng/theme.h"
 
 #include <arpa/inet.h>
 #include <stdlib.h>
@@ -226,7 +227,8 @@ int sn_ui_run(struct sn_monitor *monitor,
     (void)set_escdelay(100);
     wtimeout(stdscr, capture_polling ? 50 : -1);
     (void)curs_set(0);
-    colors_enabled = sn_ui_init_colors();
+    colors_enabled = sn_theme_start();
+    sn_theme_background(stdscr);
     for (;;) {
         size_t flow_count = sn_ui_collect_flows(monitor, &filter, flows,
                           priority_ports, priority_count);
