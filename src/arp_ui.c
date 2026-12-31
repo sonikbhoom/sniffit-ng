@@ -13,6 +13,7 @@
 #define COLOR_SCANNER 4
 #define PANEL_MIN_TIMELINE_ROWS 3
 #define CTRL_L 12
+#define ESCAPE_KEY 27
 #define LIVE_INPUT_TIMEOUT_MS 50
 #define ARP_VENDOR_DATABASE "/usr/share/arp-scan/ieee-oui.txt"
 
@@ -268,6 +269,11 @@ static enum sn_arp_ui_poll_result poll_live(struct view *view)
     return result;
 }
 
+static bool is_quit_key(int key)
+{
+    return key == 'q' || key == 'Q' || key == ESCAPE_KEY;
+}
+
 static void move_selection(struct view *view, int direction)
 {
     size_t before = view->selected;
@@ -282,7 +288,7 @@ static void move_selection(struct view *view, int direction)
     }
 }
 
-/* Arrows and j/k keep choosing the host; PgUp/PgDn/Home/End scroll the panel; other keys close it. */
+/* The list keys keep working; PgUp/PgDn/Home/End scroll the panel; Enter, q or Esc closes it. */
 static void run_panel(struct view *view)
 {
     struct sn_arp_view_layout layout = sn_arp_view_layout(LINES, COLS, view->show_stats);
@@ -332,6 +338,10 @@ static void run_panel(struct view *view)
         } else if (key == KEY_DOWN || key == 'j' || key == 'J') {
             move_selection(view, 1);
             background_changed = true;
+        } else if (key == 'g' || key == 'G') {
+            view->selected = key == 'G' && view->host_count > 0U ? view->host_count - 1U : 0U;
+            view->panel_scroll = 0U;
+            background_changed = true;
         } else if (key == KEY_NPAGE) {
             view->panel_scroll += view->panel_page;
             panel_changed = true;
@@ -348,7 +358,7 @@ static void run_panel(struct view *view)
         } else if (key == CTRL_L) {
             (void)clearok(curscr, TRUE);
             background_changed = true;
-        } else if (key != ERR) {
+        } else if (key == '\n' || key == '\r' || key == KEY_ENTER || is_quit_key(key)) {
             break;
         }
         if (background_changed) {
@@ -394,6 +404,7 @@ static int run_view(const struct sn_arp_analysis *analysis, const struct sn_arp_
     (void)cbreak();
     (void)noecho();
     (void)keypad(stdscr, TRUE);
+    (void)set_escdelay(100);
     (void)wtimeout(stdscr, poll_callback != NULL ? LIVE_INPUT_TIMEOUT_MS : -1);
     (void)curs_set(0);
     if (has_colors() && start_color() != ERR) {
@@ -426,7 +437,7 @@ static int run_view(const struct sn_arp_analysis *analysis, const struct sn_arp_
             }
             continue;
         }
-        if (key == 'q' || key == 'Q' || (key == ERR && poll_callback == NULL)) {
+        if (is_quit_key(key) || (key == ERR && poll_callback == NULL)) {
             break;
         }
         if (key == KEY_RESIZE) {
