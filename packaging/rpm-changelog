@@ -1,3 +1,7 @@
+* Thu Dec 31 2026 Sonik Bhoom - 0.2.6.5-1
+- Add --update-config to rebuild a config file from the current example.
+- Create a missing default config and offer to repair a broken one at startup.
+
 * Thu Dec 31 2026 Sonik Bhoom - 0.2.6.4-1
 - Add the simple, cool, neo and unicorn UI themes.
 - Choose a theme with --theme or the theme config key.
