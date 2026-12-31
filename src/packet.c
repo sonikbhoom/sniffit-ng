@@ -70,8 +70,11 @@ static enum sn_packet_result parse_ipv6_extension_headers(
     *fragment_offset = 0U;
     *fragment_identification = 0U;
 
+    /* Options inside a multi-fragment datagram stay part of the data to reassemble. */
     while (next_header == 0U || next_header == 43U || next_header == 44U ||
-           next_header == 51U) {
+           next_header == 51U ||
+           (next_header == 60U &&
+            (!*fragmented || (*fragment_offset == 0U && !*fragment_more)))) {
         size_t header_length;
 
         if (*extension_header_count == 8U) {

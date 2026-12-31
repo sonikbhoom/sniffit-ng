@@ -9,6 +9,92 @@
 #include <time.h>
 #include <unistd.h>
 
+static void put_be16(uint8_t *bytes, unsigned int value)
+{
+    bytes[0] = (uint8_t)(value >> 8);
+    bytes[1] = (uint8_t)value;
+}
+
+static void make_ipv6_request(struct sn_capture_packet *packet, uint8_t *frame,
+                              enum sn_packet_link_type link_type, bool destination_options,
+                              unsigned int source_port, const uint8_t *request, size_t length)
+{
+    size_t link_length = link_type == SN_PACKET_LINK_ETHERNET ? 14U : 16U;
+    size_t options_length = destination_options ? 8U : 0U;
+    uint8_t *ip = frame + link_length;
+    uint8_t *tcp = ip + 40U + options_length;
+
+    memset(frame, 0, SCAN_FRAME_CAPACITY);
+    put_be16(frame + link_length - 2U, 0x86ddU);
+    ip[0] = 0x60U;
+    put_be16(ip + 4U, (unsigned int)(options_length + 20U + length));
+    ip[6] = destination_options ? 60U : 6U;
+    ip[7] = 64U;
+    put_be16(ip + 8U, 0x2001U);
+    put_be16(ip + 10U, 0x0db8U);
+    ip[23] = 7U;
+    memcpy(ip + 24U, ip + 8U, 4U);
+    ip[39] = 10U;
+    if (destination_options) {
+        ip[40] = 6U;
+        ip[42] = 1U;
+        ip[43] = 4U;
+    }
+    put_be16(tcp, source_port);
+    put_be16(tcp + 2U, 80U);
+    tcp[12] = 0x50U;
+    memcpy(tcp + 20U, request, length);
+    packet->data = frame;
+    packet->captured_length = link_length + 40U + options_length + 20U + length;
+    packet->wire_length = packet->captured_length;
+    packet->link_type = link_type;
+    packet->timestamp.tv_sec = (time_t)1796481360;
+    packet->timestamp.tv_usec = 0;
+}
+
+static void test_ipv6_requests_are_logged(const char *path, const uint8_t *request,
+                                          size_t request_length)
+{
+    struct sn_capture_packet packet = {0};
+    struct sn_detection_log *log;
+    uint8_t frame[SCAN_FRAME_CAPACITY];
+    char error[256] = {0};
+    char output[2048];
+    size_t length;
+    size_t lines = 0U;
+    FILE *stream;
+
+    log = sn_detection_log_open(path, 65536U, 2U, error, sizeof(error));
+    assert(log != NULL);
+    make_ipv6_request(&packet, frame, SN_PACKET_LINK_ETHERNET, false, 40000U, request,
+                      request_length);
+    assert(sn_detection_log_observe_nemesiis(log, &packet));
+    assert(sn_detection_log_observe_nemesiis(log, &packet));
+    make_ipv6_request(&packet, frame, SN_PACKET_LINK_LINUX_SLL, false, 40001U, request,
+                      request_length);
+    assert(sn_detection_log_observe_nemesiis(log, &packet));
+    make_ipv6_request(&packet, frame, SN_PACKET_LINK_ETHERNET, true, 40002U, request,
+                      request_length);
+    assert(sn_detection_log_observe_nemesiis(log, &packet));
+    assert(sn_detection_log_close(log));
+
+    stream = fopen(path, "r");
+    assert(stream != NULL);
+    length = fread(output, 1U, sizeof(output) - 1U, stream);
+    output[length] = '\0';
+    assert(fclose(stream) == 0);
+    for (size_t index = 0U; index < length; ++index) {
+        lines += output[index] == '\n';
+    }
+    assert(lines == 3U);
+    assert(strstr(output, "\"src\":\"2001:db8::7\",\"sport\":40000,"
+                          "\"dst\":\"2001:db8::a\",\"dport\":80") != NULL);
+    assert(strstr(output, "\"sport\":40001") != NULL);
+    assert(strstr(output, "\"sport\":40002") != NULL);
+    assert(strstr(output, "NEMESIIS-RCE") == NULL);
+    assert(unlink(path) == 0);
+}
+
 int main(void)
 {
     static const uint8_t request[] =
@@ -78,5 +164,6 @@ int main(void)
         assert(unlink(rotated) == 0);
     }
     assert(unlink(path) == 0);
+    test_ipv6_requests_are_logged(path, request, sizeof(request) - 1U);
     return 0;
 }

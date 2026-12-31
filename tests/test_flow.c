@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static struct sn_flow_table test_flow_tables[20];
+static struct sn_flow_table test_flow_tables[24];
 static size_t test_flow_table_index = 0U;
 
 struct packet_fixture {
@@ -736,6 +736,36 @@ static void test_nemesiis_detection_is_config_gated(void)
     assert(strstr(flow->security_advisory, "CVE-2026-142748 attempt") != NULL);
 }
 
+static void test_ipv6_nemesiis_detection_is_config_gated(void)
+{
+    static const char request[] =
+        "GET /NEMESIIS-RCE:X-NemesIIS:MachineName HTTP/1.1\r\nHost: iis.test\r\n\r\n";
+    struct sn_flow_table *table = &test_flow_tables[test_flow_table_index++];
+    struct sn_ipv6_packet_view packet = {0};
+    const struct sn_flow *flow = NULL;
+
+    packet.ipv6_packet = (const uint8_t *)request;
+    packet.ipv6_packet_length = sizeof(request) - 1U;
+    packet.payload = (const uint8_t *)request;
+    packet.payload_length = sizeof(request) - 1U;
+    packet.next_header = 6U;
+    packet.transport_header_present = true;
+    packet.source_port = 40000U;
+    packet.destination_port = 80U;
+    packet.source_ipv6[15] = 1U;
+    packet.destination_ipv6[15] = 2U;
+
+    sn_flow_table_init(table, SN_FLOW_DEFAULT_IDLE_TIMEOUT_NS);
+    assert(sn_flow_table_update_ipv6(table, &packet, 1000U, &flow) == SN_FLOW_CREATED);
+    assert(flow != NULL && flow->nemesiis_confidence == SN_NEMESIIS_NONE);
+
+    sn_flow_table_set_nemesiis_detection(table, true);
+    assert(sn_flow_table_update_ipv6(table, &packet, 2000U, &flow) == SN_FLOW_UPDATED);
+    assert(flow->nemesiis_confidence == SN_NEMESIIS_ATTEMPT);
+    assert((flow->nemesiis_evidence & SN_NEMESIIS_EVIDENCE_PUBLIC_POC) != 0U);
+    assert(strstr(flow->security_advisory, "CVE-2026-142748 attempt") != NULL);
+}
+
 int main(void)
 {
     test_reverse_packets_update_one_flow();
@@ -758,6 +788,7 @@ int main(void)
     test_ipv6_ospfv3_decode_history();
     test_ipv6_ripng_decode_history();
     test_nemesiis_detection_is_config_gated();
+    test_ipv6_nemesiis_detection_is_config_gated();
     puts("flow tests passed");
     return 0;
 }

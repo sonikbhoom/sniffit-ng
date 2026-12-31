@@ -229,32 +229,41 @@ static struct sn_nemesiis_result score(const uint8_t *target, size_t length)
     return result;
 }
 
-struct sn_nemesiis_result sn_nemesiis_detect(const struct sn_packet_view *packet)
+struct sn_nemesiis_result sn_nemesiis_detect_tcp(uint16_t source_port,
+                                                 uint16_t destination_port,
+                                                 const uint8_t *payload,
+                                                 size_t payload_length)
 {
     struct sn_nemesiis_result result = {0};
     const uint8_t *target;
     size_t target_length;
-    uint16_t source_port;
-    uint16_t destination_port;
 
-    if (packet == NULL || packet->protocol != 6U ||
-        packet->fragment_offset != 0U || !packet->transport_header_present ||
-        packet->transport == NULL || packet->transport_length < 4U ||
-        packet->payload == NULL || packet->payload_length == 0U) {
+    if (payload == NULL || payload_length == 0U) {
         return result;
     }
-    source_port = read_be16(packet->transport);
-    destination_port = read_be16(packet->transport + 2U);
     if (source_port != 80U && destination_port != 80U &&
         source_port != 443U && destination_port != 443U) {
         return result;
     }
-    if (!request_target(packet->payload, packet->payload_length,
-                        &target, &target_length)) {
+    if (!request_target(payload, payload_length, &target, &target_length)) {
         result.tls_opaque = source_port == 443U || destination_port == 443U;
         return result;
     }
     return score(target, target_length);
+}
+
+struct sn_nemesiis_result sn_nemesiis_detect(const struct sn_packet_view *packet)
+{
+    struct sn_nemesiis_result result = {0};
+
+    if (packet == NULL || packet->protocol != 6U ||
+        packet->fragment_offset != 0U || !packet->transport_header_present ||
+        packet->transport == NULL || packet->transport_length < 4U) {
+        return result;
+    }
+    return sn_nemesiis_detect_tcp(read_be16(packet->transport),
+                                  read_be16(packet->transport + 2U),
+                                  packet->payload, packet->payload_length);
 }
 
 const char *sn_nemesiis_confidence_name(enum sn_nemesiis_confidence confidence)
