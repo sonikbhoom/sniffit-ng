@@ -217,7 +217,12 @@ add_library(sniffit_config STATIC src/config.c)
 target_include_directories(sniffit_config PUBLIC include)
 target_link_libraries(sniffit_config PUBLIC sniffit_decoder_modes)
 
-add_library(sniffit_ui STATIC src/ui.c src/ui_history.c src/ui_startup.c)
+add_library(sniffit_ui STATIC
+    src/ui.c
+    src/ui_detail.c
+    src/ui_history.c
+    src/ui_screen.c
+    src/ui_startup.c)
 target_include_directories(sniffit_ui PUBLIC include)
 target_sources(sniffit_ui PRIVATE src/ui_window.c src/icmp_payload_view.c)
 target_link_libraries(sniffit_ui PUBLIC sniffit_monitor sniffit_config sniffit_scan PkgConfig::NCURSESW)
