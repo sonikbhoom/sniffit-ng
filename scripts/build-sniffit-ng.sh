@@ -23,7 +23,7 @@ Options:
   --compiler CC       C compiler (default: $CC, then cc, gcc, clang)
   --sanitize          Enable ASan/UBSan (defaults the build type to Debug)
   --no-tests          Skip building and running tests
-  --package           Also build native packages (RPM, DEB or TGZ) in a tests-disabled tree
+  --package           Also build the native package (RPM, DEB or TGZ) in a tests-disabled tree
   --jobs N            Parallel build jobs (default: CPU count)
   -h, --help          Show this help
 
@@ -495,7 +495,10 @@ run_packaging() {
         -DSNIFFIT_NG_ENABLE_SANITIZERS=OFF
     cmake --build "$package_dir" --parallel "$jobs"
     cpack --config "$package_dir/CPackConfig.cmake" -G "$package_generator"
-    printf 'Packages: %s/packages\n' "$package_dir"
+    printf '\nPackage artifacts:\n'
+    find "$package_dir/packages" -maxdepth 1 -type f \
+        \( -name '*.rpm' -o -name '*.deb' -o -name '*.tar.gz' \) | sort
+    printf 'For Debian 12 or Fedora packages built in containers: scripts/test-package-matrix.sh --help\n'
 }
 
 run_build() {
