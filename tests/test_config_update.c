@@ -63,7 +63,7 @@ static bool update(const char *path, const struct sn_config_profile *profile,
         answers = fopen(in_directory("answers"), "r");
         assert(answers != NULL);
     }
-    updated = sn_config_update(path, profile, answers, report);
+    updated = sn_config_update(path, profile, NULL, answers, report);
     assert(fclose(report) == 0);
     if (answers != NULL) {
         assert(fclose(answers) == 0);
@@ -144,6 +144,28 @@ static void test_outdated_file_keeps_settings(void)
     config = load(path);
     assert(config.inspect_payloads && config.decode_acknowledged);
     assert(strcmp(read_file(in_directory("old.bak.1")), old) == 0);
+}
+
+static void test_requested_theme_is_stored(void)
+{
+    const char *path = in_directory("themed");
+    struct sn_app_config config;
+    struct stat info;
+    FILE *report = fopen(in_directory("report"), "w");
+
+    assert(report != NULL);
+    write_file(path, "startup_delay_ms = 7\ntheme = neo\n");
+    assert(chmod(path, 0640) == 0);
+    assert(sn_config_update(path, &sn_sniffit_config_profile, "theme = cool", NULL, report));
+    config = load(path);
+    assert(strcmp(config.theme, "cool") == 0 && config.startup_delay_ms == 7U);
+    assert(stat(path, &info) == 0 && (info.st_mode & 0777U) == 0640U && info.st_gid == getegid());
+
+    /* A missing file is created with the request. */
+    path = in_directory("themed-new");
+    assert(sn_config_update(path, &sn_sniffit_config_profile, "theme = unicorn", NULL, report));
+    assert(strcmp(load(path).theme, "unicorn") == 0);
+    assert(fclose(report) == 0);
 }
 
 static void test_acknowledgment_is_never_invented(void)
@@ -257,6 +279,7 @@ int main(void)
     assert(mkdtemp(directory) != NULL);
     test_new_file_matches_example();
     test_outdated_file_keeps_settings();
+    test_requested_theme_is_stored();
     test_acknowledgment_is_never_invented();
     test_renamed_key();
     test_symlink_is_kept();
