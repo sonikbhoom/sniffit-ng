@@ -194,6 +194,17 @@ static void draw_detail_contents(struct ui_detail_context *context,
     char endpoint_b_port[6];
     char service_a_name[40];
     char service_b_name[40];
+
+    /* A flow without packets is the placeholder for "nothing matches". */
+    if (flow->packets[0] == 0U && flow->packets[1] == 0U) {
+        (void)werase(history);
+        (void)werase(panel);
+        (void)box(panel, 0, 0);
+        (void)mvwprintw(panel, 1, 2, "No connection selected.");
+        refresh_detail_panel(panel, history, panel_x, context->history_top);
+        return;
+    }
+
     const char *service_a = flow->dns_session && flow->endpoints[0].port == 0U ?
         "DNS client" : sn_ui_resolve_service_name(flow->protocol, flow->endpoints[0].port,
                                                   service_a_name, sizeof(service_a_name)) ?
@@ -515,6 +526,28 @@ void sn_ui_show_details(struct ui_detail_context *context,
         }
         if (sn_ui_detail_should_dismiss(key, KEY_ENTER)) {
             break;
+        }
+        redraw_detail_background(context, &identity);
+        if (sn_ui_apply_list_key(context, key)) {
+            struct sn_flow next = {0};
+
+            redraw_detail_background(context, &identity);
+            if (context->flow_count > 0U) {
+                next = *context->flows[*context->selected];
+            }
+            bool focus_changed = !sn_ui_same_flow_identity(&identity, &next);
+
+            identity = next;
+            if (focus_changed) {
+                context->history_top = -1;
+            }
+            draw_detail_background(context);
+            draw_detail_contents(context, &identity, panel, history, panel_x,
+                                 &seen_count, &seen_next,
+                                 &seen_decode_count, &seen_decode_next,
+                                 &seen_full_decode_sequence, focus_changed);
+            refresh_detail_panel(panel, history, panel_x, context->history_top);
+            last_background_refresh_ns = sn_ui_monotonic_time_ns();
         }
     }
 
