@@ -1,3 +1,8 @@
+* Thu Dec 31 2026 Sonik Bhoom - 0.2.6.3-1
+- Keep the filter, focus and reset keys working while details are open.
+- Close details only with Enter, q or Esc; q or Esc on the list quits.
+- Use the same close and quit keys in the ARP viewer.
+
 * Thu Dec 31 2026 Sonik Bhoom - 0.2.6.2-1
 - Set the same capture permissions in the DEB as in the RPM.
 - Correct the protocol support claims in the README.
