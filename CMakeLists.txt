@@ -14,7 +14,45 @@ pkg_check_modules(NCURSESW REQUIRED IMPORTED_TARGET ncursesw)
 pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
 pkg_check_modules(SQLITE3 REQUIRED IMPORTED_TARGET sqlite3>=3.31)
 option(SNIFFIT_NG_ENABLE_SANITIZERS "Build with AddressSanitizer and UBSan" OFF)
-option(SNIFFIT_NG_BUILD_PACKET_FUZZER "Build the Clang/libFuzzer Ethernet/SLL packet parser target" OFF)
+option(SNIFFIT_NG_BUILD_PACKET_FUZZER "Build the Clang/libFuzzer packet parser and pipeline targets" OFF)
+option(SNIFFIT_NG_ENABLE_HARDENING "Build with compiler and linker exploit mitigations" ON)
+
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes)
+endif()
+
+if(SNIFFIT_NG_ENABLE_HARDENING AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    include(CheckPIESupported)
+    include(CheckCCompilerFlag)
+    check_pie_supported()
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    add_compile_options(-fstack-protector-strong)
+    check_c_compiler_flag(-fstack-clash-protection SNIFFIT_NG_HAS_STACK_CLASH_PROTECTION)
+    if(SNIFFIT_NG_HAS_STACK_CLASH_PROTECTION)
+        add_compile_options(-fstack-clash-protection)
+    endif()
+    check_c_compiler_flag(-fcf-protection=full SNIFFIT_NG_HAS_CF_PROTECTION)
+    if(SNIFFIT_NG_HAS_CF_PROTECTION)
+        add_compile_options(-fcf-protection=full)
+    endif()
+    # FORTIFY needs optimization and conflicts with AddressSanitizer.
+    if(NOT SNIFFIT_NG_ENABLE_SANITIZERS AND NOT SNIFFIT_NG_BUILD_PACKET_FUZZER)
+        add_compile_options("$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>:-U_FORTIFY_SOURCE;-D_FORTIFY_SOURCE=3>")
+    endif()
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_link_options(-Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack)
+    endif()
+endif()
+
+if(SNIFFIT_NG_BUILD_PACKET_FUZZER)
+    if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "SNIFFIT_NG_BUILD_PACKET_FUZZER requires Clang with libFuzzer")
+    endif()
+    add_compile_options(-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined
+        -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
 set(SNIFFIT_NG_CUSTOM_HTTP_DECODER_SOURCE "" CACHE FILEPATH
     "Optional user-supplied HTTP metadata extension source (disabled by default)")
 set(SNIFFIT_NG_CUSTOM_PROTOCOL_DECODER_SOURCE "" CACHE FILEPATH
@@ -34,16 +72,9 @@ add_library(sniffit_decoder_modes STATIC src/decoder_modes.c)
 target_include_directories(sniffit_decoder_modes PUBLIC include)
 
 if(SNIFFIT_NG_BUILD_PACKET_FUZZER)
-    if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
-        message(FATAL_ERROR "SNIFFIT_NG_BUILD_PACKET_FUZZER requires Clang with libFuzzer")
-    endif()
     add_executable(fuzz_packet tests/fuzz_packet.c src/packet.c)
     target_include_directories(fuzz_packet PRIVATE include)
-    target_compile_options(fuzz_packet PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-        -fsanitize=fuzzer-no-link,address,undefined -fno-omit-frame-pointer
-    )
-    target_link_options(fuzz_packet PRIVATE -fsanitize=fuzzer,address,undefined)
+    target_link_options(fuzz_packet PRIVATE -fsanitize=fuzzer)
 endif()
 
 add_library(sniffit_decode STATIC
@@ -136,7 +167,7 @@ add_library(sniffit_arp STATIC
     src/arp_view.c src/arp_vendor.c
 )
 target_include_directories(sniffit_arp PUBLIC include)
-target_link_libraries(sniffit_arp PUBLIC sniffit_decode sniffit_capture sniffit_pcap_writer)
+target_link_libraries(sniffit_arp PUBLIC sniffit_decode sniffit_capture sniffit_pcap_writer sniffit_privilege)
 
 add_library(sniffit_arp_ui STATIC src/arp_ui.c)
 target_include_directories(sniffit_arp_ui PUBLIC include)
@@ -152,6 +183,12 @@ target_include_directories(sniffit_stp_state PUBLIC include)
 add_library(sniffit_monitor STATIC src/monitor.c)
 target_include_directories(sniffit_monitor PUBLIC include)
 target_link_libraries(sniffit_monitor PUBLIC sniffit_capture sniffit_flow sniffit_ipv6_reassembly sniffit_stp_state sniffit_lacp_state sniffit_routing_state)
+
+if(SNIFFIT_NG_BUILD_PACKET_FUZZER)
+    add_executable(fuzz_pipeline tests/fuzz_pipeline.c)
+    target_link_libraries(fuzz_pipeline PRIVATE sniffit_monitor)
+    target_link_options(fuzz_pipeline PRIVATE -fsanitize=fuzzer)
+endif()
 
 add_library(sniffit_payload_log STATIC src/payload_log.c)
 target_include_directories(sniffit_payload_log PUBLIC include)
@@ -244,75 +281,6 @@ install(FILES sniffit-ng.conf.example
 install(FILES arpwatch-ng.conf.example
     DESTINATION ${CMAKE_INSTALL_DATADIR}/arpwatch-ng
 )
-
-if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(sniffit_packet PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-    target_compile_options(sniffit_inspect PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-    target_compile_options(sniffit_decoder_modes PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-    target_compile_options(sniffit_flow PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-    target_compile_options(sniffit_decode PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-    target_compile_options(sniffit_capture PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-    target_compile_options(sniffit_pcap_writer PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-    target_compile_options(sniffit_arp PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-    target_compile_options(sniffit_arp_ui PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-    target_compile_options(sniffit_monitor PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-    target_compile_options(sniffit_payload_log PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-    target_compile_options(sniffit_priority_log PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-    target_compile_options(sniffit_privilege PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-    target_compile_options(sniffit_network_info PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-    target_compile_options(sniffit_config PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-    target_compile_options(sniffit_ui PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-    target_compile_options(sniffit-ng PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-    target_compile_options(sniffit-scancap PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-    target_compile_options(sniffit_detection_nemesiis PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-    target_compile_options(sniffit_detection_log PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-    target_compile_options(sniffit_scan_db PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-    target_compile_options(arpwatch-ng-tui PRIVATE
-        -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
-    )
-endif()
 
 if(BUILD_TESTING)
     add_executable(test_packet tests/test_packet.c)
@@ -680,6 +648,7 @@ set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/sonikbhoom/sniffit-ng")
 set(CPACK_PACKAGE_DIRECTORY "${CMAKE_BINARY_DIR}/packages")
 set(CPACK_PACKAGE_FILE_NAME "${CPACK_PACKAGE_NAME}-${PROJECT_VERSION}-${CMAKE_SYSTEM_PROCESSOR}")
 set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
+set(CPACK_RPM_CHANGELOG_FILE "${CMAKE_CURRENT_SOURCE_DIR}/packaging/rpm-changelog")
 set(SNIFFIT_NG_RPM_SIGNING_KEY "" CACHE STRING
     "Optional GPG secret-key name used by scripts/sign-rpm-package.sh")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

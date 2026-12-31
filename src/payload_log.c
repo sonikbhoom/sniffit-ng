@@ -113,6 +113,8 @@ static const char *protocol_name(uint8_t protocol)
         return "UDP";
     case 1U:
         return "ICMP";
+    case 58U:
+        return "ICMPv6";
     default:
         return "IP";
     }
@@ -123,38 +125,66 @@ bool sn_payload_log_write_packet(
     const struct sn_capture_packet *packet)
 {
     struct sn_packet_view view;
-    char source[INET_ADDRSTRLEN];
-    char destination[INET_ADDRSTRLEN];
+    struct sn_ipv6_packet_view ipv6_view;
+    char source[INET6_ADDRSTRLEN];
+    char destination[INET6_ADDRSTRLEN];
+    const uint8_t *payload;
+    size_t payload_length;
     uint16_t source_port = 0U;
     uint16_t destination_port = 0U;
+    uint8_t protocol;
+    bool ipv6 = false;
 
     if (log == NULL || log->stream == NULL || packet == NULL || packet->data == NULL) {
         return false;
     }
-    if (packet->timestamp.tv_usec < 0 || packet->timestamp.tv_usec >= 1000000 ||
-        sn_packet_parse_ethernet_ipv4(packet->data, packet->captured_length, &view) != SN_PACKET_OK ||
-        view.payload_length == 0U) {
+    if (packet->timestamp.tv_usec < 0 || packet->timestamp.tv_usec >= 1000000) {
         return true;
     }
-    if (inet_ntop(AF_INET, view.source_ipv4, source, sizeof(source)) == NULL ||
-        inet_ntop(AF_INET, view.destination_ipv4, destination, sizeof(destination)) == NULL) {
-        return false;
+    if (sn_packet_parse_link_ipv4(packet->data, packet->captured_length,
+                                  packet->link_type, &view) == SN_PACKET_OK) {
+        protocol = view.protocol;
+        payload = view.payload;
+        payload_length = view.payload_length;
+        if ((protocol == 6U || protocol == 17U) &&
+            view.transport_header_present && view.transport_length >= 4U) {
+            source_port = (uint16_t)(((uint16_t)view.transport[0] << 8) | view.transport[1]);
+            destination_port = (uint16_t)(((uint16_t)view.transport[2] << 8) | view.transport[3]);
+        }
+    } else if (sn_packet_parse_link_ipv6(packet->data, packet->captured_length,
+                                         packet->link_type, &ipv6_view) == SN_PACKET_OK) {
+        ipv6 = true;
+        protocol = ipv6_view.next_header;
+        payload = ipv6_view.payload;
+        payload_length = ipv6_view.payload_length;
+        source_port = ipv6_view.source_port;
+        destination_port = ipv6_view.destination_port;
+    } else {
+        return true;
     }
-    if ((view.protocol == 6U || view.protocol == 17U) &&
-        view.transport_header_present && view.transport_length >= 4U) {
-        source_port = (uint16_t)(((uint16_t)view.transport[0] << 8) | view.transport[1]);
-        destination_port = (uint16_t)(((uint16_t)view.transport[2] << 8) | view.transport[3]);
+    if (payload_length == 0U) {
+        return true;
+    }
+    if (inet_ntop(ipv6 ? AF_INET6 : AF_INET,
+                  ipv6 ? ipv6_view.source_ipv6 : view.source_ipv4,
+                  source, sizeof(source)) == NULL ||
+        inet_ntop(ipv6 ? AF_INET6 : AF_INET,
+                  ipv6 ? ipv6_view.destination_ipv6 : view.destination_ipv4,
+                  destination, sizeof(destination)) == NULL) {
+        return false;
     }
 
-    if (fprintf(log->stream, "%lld.%06ld %s %s:%u -> %s:%u payload=%zu hex=",
+    if (fprintf(log->stream, "%lld.%06ld %s %s%s%s:%u -> %s%s%s:%u payload=%zu hex=",
                 (long long)packet->timestamp.tv_sec,
                 (long)packet->timestamp.tv_usec,
-                protocol_name(view.protocol), source, source_port,
-                destination, destination_port, view.payload_length) < 0) {
+                protocol_name(protocol),
+                ipv6 ? "[" : "", source, ipv6 ? "]" : "", source_port,
+                ipv6 ? "[" : "", destination, ipv6 ? "]" : "", destination_port,
+                payload_length) < 0) {
         return false;
     }
-    for (size_t index = 0U; index < view.payload_length; ++index) {
-        if (fprintf(log->stream, "%02x", (unsigned int)view.payload[index]) < 0) {
+    for (size_t index = 0U; index < payload_length; ++index) {
+        if (fprintf(log->stream, "%02x", (unsigned int)payload[index]) < 0) {
             return false;
         }
     }

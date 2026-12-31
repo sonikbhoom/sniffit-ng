@@ -116,10 +116,66 @@ static void test_log_is_exclusive_private_and_hex_encoded(void)
     assert(unlink(path_template) == 0);
 }
 
+static void test_sll_and_ipv6_payloads_are_logged(void)
+{
+    char path_template[4096];
+    char error[256] = {0};
+    char content[1024] = {0};
+    struct sn_capture_packet packet = {0};
+    struct sn_payload_log *log;
+    uint8_t ethernet[59];
+    uint8_t sll[61] = {0};
+    uint8_t ipv6[14 + 40 + 8 + 2] = {0};
+    int descriptor;
+
+    assert(sn_test_temp_template(path_template, sizeof(path_template), "sniffit-ng-payload"));
+    descriptor = mkstemp(path_template);
+    assert(descriptor >= 0);
+    close(descriptor);
+    assert(unlink(path_template) == 0);
+    log = sn_payload_log_open(path_template, error, sizeof(error));
+    assert(log != NULL);
+
+    make_payload_frame(ethernet, sizeof(ethernet));
+    write_be16(sll + 14U, 0x0800U);
+    memcpy(sll + 16U, ethernet + 14U, sizeof(ethernet) - 14U);
+    packet.data = sll;
+    packet.captured_length = sizeof(sll);
+    packet.wire_length = sizeof(sll);
+    packet.link_type = SN_PACKET_LINK_LINUX_SLL;
+    assert(sn_payload_log_write_packet(log, &packet));
+
+    write_be16(ipv6 + 12U, 0x86ddU);
+    ipv6[14] = 0x60U;
+    write_be16(ipv6 + 18U, 10U);
+    ipv6[20] = 17U;
+    ipv6[37] = 1U;
+    ipv6[53] = 2U;
+    write_be16(ipv6 + 54U, 1000U);
+    write_be16(ipv6 + 56U, 2000U);
+    write_be16(ipv6 + 58U, 10U);
+    memcpy(ipv6 + 62U, "ok", 2U);
+    packet.data = ipv6;
+    packet.captured_length = sizeof(ipv6);
+    packet.wire_length = sizeof(ipv6);
+    packet.link_type = SN_PACKET_LINK_ETHERNET;
+    assert(sn_payload_log_write_packet(log, &packet));
+    assert(sn_payload_log_close(log));
+
+    FILE *stream = fopen(path_template, "r");
+    assert(stream != NULL);
+    assert(fread(content, 1U, sizeof(content) - 1U, stream) > 0U);
+    fclose(stream);
+    assert(strstr(content, "TCP 192.0.2.1:12345 -> 198.51.100.2:443 payload=5 hex=68656c6c6f") != NULL);
+    assert(strstr(content, "UDP [::1]:1000 -> [::2]:2000 payload=2 hex=6f6b") != NULL);
+    assert(unlink(path_template) == 0);
+}
+
 int main(void)
 {
     test_acknowledgment_is_exact();
     test_log_is_exclusive_private_and_hex_encoded();
+    test_sll_and_ipv6_payloads_are_logged();
     puts("payload logging tests passed");
     return 0;
 }

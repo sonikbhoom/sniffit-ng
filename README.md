@@ -163,8 +163,9 @@ With Clang/libFuzzer installed, build the optional Ethernet/SLL parser fuzzer an
 ```sh
 cmake -S . -B build/fuzz -DCMAKE_C_COMPILER=clang \
 	-DSNIFFIT_NG_BUILD_PACKET_FUZZER=ON -DBUILD_TESTING=OFF
-cmake --build build/fuzz --target fuzz_packet
+cmake --build build/fuzz --target fuzz_packet fuzz_pipeline
 ./build/fuzz/fuzz_packet -runs=20000 -max_len=2048
+./build/fuzz/fuzz_pipeline -max_total_time=300 -max_len=4096 -dict=tests/fuzz_pipeline.dict
 ```
 
 The harness tries raw inputs and structured IPv4/IPv6 frames over Ethernet/SLL, including TCP, UDP, ICMP, IGMP, VRRP, extension headers and fragment metadata. Use a persistent corpus and longer runs for sustained fuzzing.
@@ -172,6 +173,10 @@ The harness tries raw inputs and structured IPv4/IPv6 frames over Ethernet/SLL, 
 Live capture uses non-promiscuous mode by default. Request promiscuous capture explicitly with `--promiscuous`. On Linux, capture can use a protected, root-owned installation with `CAP_NET_RAW` instead of running the whole program as root:
 
 ```sh
+sudo groupadd --system sniffit
+sudo usermod -aG sniffit "$USER"   # log in again to take effect
+sudo chgrp sniffit /usr/local/bin/sniffit-ng
+sudo chmod 750 /usr/local/bin/sniffit-ng
 sudo setcap cap_net_raw+p /usr/local/bin/sniffit-ng
 getcap /usr/local/bin/sniffit-ng
 /usr/local/bin/sniffit-ng --interface lo

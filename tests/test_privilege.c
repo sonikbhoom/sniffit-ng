@@ -62,6 +62,20 @@ int main(void)
     assert(waitpid(child, &status, 0) == child);
     assert(WIFEXITED(status));
     assert(WEXITSTATUS(status) == 0);
+
+    child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        if (!sn_drop_privileges_for_offline(error, sizeof(error)) || error[0] != '\0' ||
+            getuid() != expected_uid || geteuid() != expected_uid ||
+            prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1) {
+            _exit(3);
+        }
+        _exit(0);
+    }
+    assert(waitpid(child, &status, 0) == child);
+    assert(WIFEXITED(status));
+    assert(WEXITSTATUS(status) == 0);
     puts("privilege drop test passed");
     return 0;
 }
