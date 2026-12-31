@@ -64,6 +64,7 @@ bool sn_ui_flow_matches(const struct sn_flow *flow,
                         const struct sn_ui_flow_filter *filter);
 const char *sn_ui_service_profile_name(enum sn_ui_service_profile profile);
 int sn_ui_detail_navigation_direction(int key, int up_key, int down_key);
+bool sn_ui_is_quit_key(int key);
 bool sn_ui_detail_should_dismiss(int key, int enter_key);
 
 #endif

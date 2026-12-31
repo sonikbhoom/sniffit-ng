@@ -126,6 +126,68 @@ static void reset_monitor(struct sn_monitor *monitor)
     monitor->event_count = 0U;
 }
 
+bool sn_ui_apply_list_key(struct ui_detail_context *context, int key)
+{
+    struct sn_ui_flow_filter *filter = context->filter;
+    int input_timeout_ms = *context->capture_polling ? 50 : -1;
+
+    switch (key) {
+    case 'r':
+    case 'R':
+        reset_monitor(context->monitor);
+        *filter = *context->default_filter;
+        break;
+    case '1':
+    case KEY_F(1):
+        set_ip_filter("Source host (IPv4 or all): ",
+                      &filter->source_ip_enabled, filter->source_ip,
+                      input_timeout_ms);
+        break;
+    case '2':
+    case KEY_F(2):
+        set_ip_filter("Destination host (IPv4 or all): ",
+                      &filter->destination_ip_enabled, filter->destination_ip,
+                      input_timeout_ms);
+        break;
+    case '3':
+    case KEY_F(3):
+        set_port_filter("Source port (0 for all): ",
+                        &filter->source_port_enabled, &filter->source_port,
+                        input_timeout_ms);
+        break;
+    case '4':
+    case KEY_F(4):
+        set_port_filter("Destination port (0 for all): ",
+                        &filter->destination_port_enabled, &filter->destination_port,
+                        input_timeout_ms);
+        break;
+    case 'f':
+    case 'F':
+        if (key == 'f' && context->flow_count > 0U) {
+            const struct sn_flow *flow = context->flows[*context->selected];
+
+            filter->focus_enabled = true;
+            filter->protocol = flow->protocol;
+            filter->focus_endpoints[0] = flow->endpoints[0];
+            filter->focus_endpoints[1] = flow->endpoints[1];
+        } else {
+            filter->focus_enabled = false;
+            memset(filter->focus_endpoints, 0, sizeof(filter->focus_endpoints));
+        }
+        break;
+    case '5':
+    case KEY_F(5):
+        set_protocol_filter("Protocol (tcp udp icmp igmp vrrp bgp dhcp4 gre ospf2 all): ",
+                            filter, input_timeout_ms);
+        break;
+    default:
+        return false;
+    }
+    *context->selected = 0U;
+    *context->scroll_start = 0U;
+    return true;
+}
+
 int sn_ui_run(struct sn_monitor *monitor,
           const struct sn_network_info *network_info,
               bool recording_active,
@@ -161,6 +223,7 @@ int sn_ui_run(struct sn_monitor *monitor,
     cbreak();
     noecho();
     keypad(stdscr, true);
+    (void)set_escdelay(100);
     wtimeout(stdscr, capture_polling ? 50 : -1);
     (void)curs_set(0);
     colors_enabled = sn_ui_init_colors();
@@ -187,6 +250,7 @@ int sn_ui_run(struct sn_monitor *monitor,
             .monitor = monitor,
             .network_info = network_info,
             .filter = &filter,
+            .default_filter = &default_filter,
             .priority_ports = priority_ports,
             .priority_count = priority_count,
             .flows = flows,
@@ -205,7 +269,7 @@ int sn_ui_run(struct sn_monitor *monitor,
                 show_stats, recording_active, payload_inspection_active,
                 capture_status, colors_enabled, false);
         key = getch();
-        if (key == 'q' || key == 'Q') {
+        if (sn_ui_is_quit_key(key)) {
             break;
         }
         switch (key) {
@@ -227,77 +291,17 @@ int sn_ui_run(struct sn_monitor *monitor,
         case 'N':
             show_stats = !show_stats;
             break;
-        case 'r':
-        case 'R':
-            reset_monitor(monitor);
-            filter = default_filter;
-            selected = 0U;
-            scroll_start = 0U;
-            break;
         case '\n':
         case KEY_ENTER:
             if (flow_count > 0U) {
                 sn_ui_show_details(&detail_context, poll_capture, poll_context);
             }
             break;
-        case '1':
-        case KEY_F(1):
-            set_ip_filter("Source host (IPv4 or all): ",
-                          &filter.source_ip_enabled, filter.source_ip,
-                          capture_polling ? 50 : -1);
-            selected = 0U;
-            scroll_start = 0U;
-            break;
-        case '2':
-        case KEY_F(2):
-            set_ip_filter("Destination host (IPv4 or all): ",
-                          &filter.destination_ip_enabled, filter.destination_ip,
-                          capture_polling ? 50 : -1);
-            selected = 0U;
-            scroll_start = 0U;
-            break;
-        case '3':
-        case KEY_F(3):
-            set_port_filter("Source port (0 for all): ",
-                            &filter.source_port_enabled, &filter.source_port,
-                            capture_polling ? 50 : -1);
-            selected = 0U;
-            scroll_start = 0U;
-            break;
-        case '4':
-        case KEY_F(4):
-            set_port_filter("Destination port (0 for all): ",
-                            &filter.destination_port_enabled, &filter.destination_port,
-                            capture_polling ? 50 : -1);
-            selected = 0U;
-            scroll_start = 0U;
-            break;
-        case 'f':
-        case 'F':
-            if (key == 'f' && flow_count > 0U) {
-                filter.focus_enabled = true;
-                filter.protocol = flows[selected]->protocol;
-                filter.focus_endpoints[0] = flows[selected]->endpoints[0];
-                filter.focus_endpoints[1] = flows[selected]->endpoints[1];
-            } else {
-                filter.focus_enabled = false;
-                memset(filter.focus_endpoints, 0, sizeof(filter.focus_endpoints));
-            }
-            selected = 0U;
-            scroll_start = 0U;
-            break;
-        case '5':
-        case KEY_F(5):
-            set_protocol_filter("Protocol (tcp udp icmp igmp vrrp bgp dhcp4 gre ospf2 all): ",
-                                &filter,
-                                capture_polling ? 50 : -1);
-            selected = 0U;
-            scroll_start = 0U;
-            break;
         case KEY_RESIZE:
             (void)resize_term(0, 0);
             break;
         default:
+            (void)sn_ui_apply_list_key(&detail_context, key);
             break;
         }
     }

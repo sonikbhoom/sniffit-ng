@@ -431,15 +431,30 @@ int main(void)
     screen_after(master_fd, "k", output, sizeof(output), &length);
     assert(strstr(output, "ARP host 192.168.1.9") != NULL);
 
-    /* n toggles statistics while the panel is open; only Enter closes the panel. */
+    /* The list keys keep working while the panel is open. */
     screen_after(master_fd, "n", output, sizeof(output), &length);
     assert(strstr(output, "ARP host 192.168.1.9") != NULL && strstr(output, "Packets: ARP") != NULL);
-    screen_after(master_fd, "xfFqr ", output, sizeof(output), &length);
+    screen_after(master_fd, "xfFr ", output, sizeof(output), &length);
     assert(strstr(output, "ARP host 192.168.1.9") != NULL);
+    screen_after(master_fd, "G", output, sizeof(output), &length);
+    assert(strstr(output, "ARP host") != NULL && strstr(output, "ARP host 192.168.1.9") == NULL);
+    screen_after(master_fd, "g", output, sizeof(output), &length);
+    assert(strstr(output, "ARP host 192.168.1.9") != NULL);
+
+    /* Enter, q and Esc close the panel without quitting. */
     screen_after(master_fd, "\n", output, sizeof(output), &length);
     assert(strstr(output, "ARP host") == NULL && strstr(output, "HOST") != NULL);
+    screen_after(master_fd, "\n", output, sizeof(output), &length);
+    screen_after(master_fd, "q", output, sizeof(output), &length);
+    assert(strstr(output, "ARP host") == NULL && strstr(output, "HOST") != NULL);
+    screen_after(master_fd, "\n", output, sizeof(output), &length);
+    screen_after(master_fd, "\033", output, sizeof(output), &length);
+    assert(strstr(output, "ARP host") == NULL && strstr(output, "HOST") != NULL);
 
-    send_keys(master_fd, "q");
+    /* A second quit key leaves the program. */
+    screen_after(master_fd, "\n", output, sizeof(output), &length);
+    assert(strstr(output, "ARP host") != NULL);
+    send_keys(master_fd, "\033\033");
     assert(waitpid(child, &status, 0) == child);
     assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     assert(close(master_fd) == 0);

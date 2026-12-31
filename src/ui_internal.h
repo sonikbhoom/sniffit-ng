@@ -14,7 +14,8 @@ enum { UI_BACKGROUND_REFRESH_INTERVAL_NS = 1000000000U };
 struct ui_detail_context {
     struct sn_monitor *monitor;
     const struct sn_network_info *network_info;
-    const struct sn_ui_flow_filter *filter;
+    struct sn_ui_flow_filter *filter;
+    const struct sn_ui_flow_filter *default_filter;
     const struct sn_ui_priority_port *priority_ports;
     size_t priority_count;
     const struct sn_flow **flows;
@@ -59,6 +60,9 @@ void sn_ui_draw_screen(struct sn_monitor *monitor,
                        const char *capture_status,
                        bool colors_enabled,
                        bool defer_refresh);
+
+/* Handles the filter, focus and reset keys; returns false for any other key. */
+bool sn_ui_apply_list_key(struct ui_detail_context *context, int key);
 
 /* Runs until the user dismisses the detail view of the selected flow. */
 void sn_ui_show_details(struct ui_detail_context *context,

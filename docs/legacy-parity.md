@@ -26,4 +26,4 @@ This checklist records documented legacy behavior and the intended Sniffit NG di
 
 ## Initial Keys
 
-`j`/`k` and arrow keys navigate; F1-F4 or `1`-`4` set host/port masks; Enter opens and closes selected-flow details; `n` toggles packet statistics; `r` resets current flow state; `q` exits from the flow list. Detail contents persist without flicker while capture polling continues until Enter is pressed.
+`j`/`k` and arrow keys navigate; F1-F4 or `1`-`4` set host/port masks; Enter opens selected-flow details and Enter, `q` or `Esc` closes them; `n` toggles packet statistics; `r` resets current flow state; `q` or `Esc` exits from the flow list. The filter, focus and reset keys also work with details open. Detail contents persist without flicker while capture polling continues until the details are closed.

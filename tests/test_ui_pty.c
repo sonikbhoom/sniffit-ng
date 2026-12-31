@@ -736,8 +736,7 @@ static void test_all_full_decode_cli_replay(void)
     assert(read_until(master_fd, output, sizeof(output), &output_length,
                       "PINGTE", 2000));
     assert(strstr(output, "No payload bytes are retained") == NULL);
-    assert(write(master_fd, "\n", 1U) == 1);
-    assert(write(master_fd, "q", 1U) == 1);
+    assert(write(master_fd, "qq", 2U) == 2);
     assert(waitpid(child, &status, 0) == child);
     assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     assert(close(master_fd) == 0);
@@ -767,8 +766,7 @@ static void test_all_full_decode_cli_replay(void)
     assert(!read_until(master_fd, output, sizeof(output), &output_length,
                        "FULL DECODE #", 100));
     assert(strstr(output, "ABC...Z9") == NULL);
-    assert(write(master_fd, "\n", 1U) == 1);
-    assert(write(master_fd, "q", 1U) == 1);
+    assert(write(master_fd, "\033\033", 2U) == 2);
     assert(waitpid(child, &status, 0) == child);
     assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     assert(close(master_fd) == 0);
@@ -850,8 +848,12 @@ static void test_scancap_cli_replay(void)
     assert(read_until(master_fd, output, sizeof(output), &output_length, "| SCAN xmas", 2000));
     assert(read_until(master_fd, output, sizeof(output), &output_length,
                       "FP tcp:t64:df0:w1024:o=", 2000));
-    assert(write(master_fd, "\n", 1U) == 1);
-    assert(write(master_fd, "q", 1U) == 1);
+    output[0] = '\0';
+    output_length = 0U;
+    assert(write(master_fd, "r", 1U) == 1);
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "No connection selected.", 2000));
+    assert(write(master_fd, "qq", 2U) == 2);
     assert(waitpid(child, &status, 0) == child);
     assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     assert(close(master_fd) == 0);
@@ -1175,14 +1177,30 @@ int main(void)
     assert(write(master_fd, "\n", 1U) == 1);
     assert(read_until(master_fd, output, sizeof(output), &output_length,
                       "Services A/B: unknown / SSDP", 1000));
-    /* Only Enter may close the details view. */
+    /* The list keys work with details open and leave the window in place. */
+    assert(write(master_fd, "f\x0c", 2U) == 2);
     output[0] = '\0';
     output_length = 0U;
-    assert(write(master_fd, "fFq1r \x0c", 7U) == 7);
+    assert(write(master_fd, "F\x0c", 2U) == 2);
     assert(read_until(master_fd, output, sizeof(output), &output_length,
                       "Services A/B: unknown / SSDP", 1000));
-    assert(strstr(output, "host (IPv4 or all):") == NULL);
-    assert(write(master_fd, "\n", 1U) == 1);
+    assert(write(master_fd, "1", 1U) == 1);
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "host (IPv4 or all):", 1000));
+    output[0] = '\0';
+    output_length = 0U;
+    assert(write(master_fd, "203.0.113.99\n", 13U) == 13);
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "No connection selected.", 1000));
+    assert(write(master_fd, "1", 1U) == 1);
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "host (IPv4 or all):", 1000));
+    output[0] = '\0';
+    output_length = 0U;
+    assert(write(master_fd, "192.0.2.6\n\x0c", 11U) == 11);
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "Services A/B: unknown / SSDP", 1000));
+    assert(write(master_fd, "q", 1U) == 1);
 
             assert(write(trigger_pipe[1], "m", 1U) == 1);
             {

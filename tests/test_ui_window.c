@@ -372,12 +372,17 @@ static void test_detail_navigation_and_dismissal(void)
     assert(sn_ui_detail_navigation_direction('x', 259, 258) == 0);
     assert(sn_ui_detail_should_dismiss('\n', 343));
     assert(sn_ui_detail_should_dismiss(343, 343));
+    assert(sn_ui_detail_should_dismiss('q', 343));
+    assert(sn_ui_detail_should_dismiss('Q', 343));
+    assert(sn_ui_detail_should_dismiss(27, 343));
     assert(!sn_ui_detail_should_dismiss(-1, 343));
-    assert(!sn_ui_detail_should_dismiss(27, 343));
-    assert(!sn_ui_detail_should_dismiss('q', 343));
     assert(!sn_ui_detail_should_dismiss('f', 343));
     assert(!sn_ui_detail_should_dismiss('F', 343));
+    assert(!sn_ui_detail_should_dismiss('r', 343));
+    assert(!sn_ui_detail_should_dismiss('1', 343));
     assert(!sn_ui_detail_should_dismiss(' ', 343));
+    assert(sn_ui_is_quit_key('q') && sn_ui_is_quit_key(27));
+    assert(!sn_ui_is_quit_key('\n') && !sn_ui_is_quit_key('f'));
 }
 
 int main(void)
