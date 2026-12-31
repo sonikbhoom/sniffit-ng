@@ -38,6 +38,21 @@ jobs:
         run: cmake -S . -B build/package -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
       - name: Build unsigned RPM and DEB
         run: cmake --build build/package --target package --parallel 2
+      - name: Verify RPM capture permissions
+        run: |
+          set -e
+          listing=$(rpm -qp --qf '[%{FILEMODES:perms} %{FILEUSERNAME}:%{FILEGROUPNAME} %{FILECAPS} %{FILENAMES}\n]' build/package/packages/*.rpm)
+          test "$(grep -c -- '^-rwxr-x--- root:sniffit cap_net_raw=p /usr/bin/' <<<"$listing")" -eq 6
+      - name: Verify binary hardening
+        run: |
+          set -e
+          for binary in build/package/sniffit-* build/package/arpwatch-ng-tui; do
+            test -f "$binary" || continue
+            readelf -h "$binary" | grep -q 'Type:.*DYN'
+            readelf -d "$binary" | grep -q 'NOW'
+            readelf -l "$binary" | grep -q 'GNU_RELRO'
+            readelf -s "$binary" | grep -q '__stack_chk_fail'
+          done
       - name: Verify package artifacts
         run: |
           set -e
@@ -54,14 +69,16 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes clang cmake ninja-build libpcap-dev libncurses-dev libcurl4-openssl-dev
+          sudo apt-get install --yes clang cmake ninja-build libpcap-dev libncurses-dev libcurl4-openssl-dev libsqlite3-dev
       - name: Configure fuzzer
         run: >-
           cmake -S . -B build/fuzz -G Ninja
           -DCMAKE_C_COMPILER=clang
           -DSNIFFIT_NG_BUILD_PACKET_FUZZER=ON
           -DBUILD_TESTING=OFF
-      - name: Build fuzzer
-        run: cmake --build build/fuzz --target fuzz_packet --parallel 2
-      - name: Run fuzz smoke test
-        run: ./build/fuzz/fuzz_packet -runs=20000 -max_len=2048
+      - name: Build fuzzers
+        run: cmake --build build/fuzz --target fuzz_packet fuzz_pipeline --parallel 2
+      - name: Run fuzz smoke tests
+        run: |
+          ./build/fuzz/fuzz_packet -runs=20000 -max_len=2048
+          ./build/fuzz/fuzz_pipeline -max_total_time=60 -max_len=4096 -dict=tests/fuzz_pipeline.dict

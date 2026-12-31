@@ -41,7 +41,7 @@ run_debian12() {
     local work="$output_root/debian12"
     mkdir -p "$work/build" "$work/packages"
     printf '== Debian 12 target-native build ==\n'
-    "$runtime" run --rm \
+    "$runtime" run --rm -i \
         -v "$source_dir:/src$mount_volume" \
         -v "$work:/work:Z" \
         debian:bookworm-slim sh -s <<'SH'
@@ -75,7 +75,7 @@ run_fedora() {
     local work="$output_root/fedora"
     mkdir -p "$work/build" "$work/packages"
     printf '== Fedora latest target-native build ==\n'
-    "$runtime" run --rm \
+    "$runtime" run --rm -i \
         -v "$source_dir:/src$mount_volume" \
         -v "$work:/work:Z" \
         fedora:latest sh -s <<'SH'
@@ -90,6 +90,8 @@ find /work/build/packages -maxdepth 1 -type f -name '*.rpm' -exec cp -f {} /work
 package=$(find /work/packages -maxdepth 1 -name '*.rpm' -print -quit)
 dnf install -y -q python3 libpcap ncurses-libs libcurl sqlite-libs >/dev/null
 rpm -Uvh --nodigest --nosignature "$package" >/dev/null
+rpm -V sniffit-ng
+test "$(stat -c '%a %U:%G' /usr/bin/sniffit-ng)" = '750 root:sniffit'
 count=0
 for exe in /usr/bin/sniffit-ng /usr/bin/sniffit-dns /usr/bin/sniffit-lan /usr/bin/sniffit-routing /usr/bin/sniffit-scancap /usr/bin/arpwatch-ng-tui
 do

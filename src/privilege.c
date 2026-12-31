@@ -121,6 +121,26 @@ bool sn_drop_privileges_to_real_user(char *error_buffer, size_t error_buffer_siz
     return false;
 #endif
 }
+bool sn_drop_privileges_for_offline(char *error_buffer, size_t error_buffer_size)
+{
+    copy_error(error_buffer, error_buffer_size, "");
+#if defined(__linux__)
+    unsigned long sudo_uid;
+    unsigned long sudo_gid;
+
+    if (getuid() == 0U &&
+        (!parse_nonroot_id(getenv("SUDO_UID"), &sudo_uid) ||
+         !parse_nonroot_id(getenv("SUDO_GID"), &sudo_gid))) {
+        copy_error(error_buffer, error_buffer_size,
+                   "warning: parsing an untrusted capture file as root; run as a regular user");
+        return true;
+    }
+    return sn_drop_privileges_to_real_user(error_buffer, error_buffer_size);
+#else
+    return true;
+#endif
+}
+
 bool sn_enable_capture_capability(char *error_buffer, size_t error_buffer_size)
 {
 #if defined(__linux__)
