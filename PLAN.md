@@ -175,7 +175,7 @@ Done in 0.2.6.1: build mitigations, SLL and IPv6 payload logging, IPv6 CVE-2026-
 
 `scripts/test-package-matrix.sh` did not pass input to its containers, so it reported success without running anything until this date. Treat earlier results from the script as unverified. With the fix, Debian 12 and Fedora latest install checks passed.
 
-Done after 0.2.6.1: the README no longer claims summaries the application does not produce, the DEB sets the same capture permissions as the RPM, the long argument lists in `main.c` are now structures, and `ui.c` is split into the event loop (`ui.c`), flow list (`ui_screen.c`), detail view (`ui_detail.c`) and history rendering (`ui_history.c`).
+Done in 0.2.6.2: the README no longer claims summaries the application does not produce, the DEB sets the same capture permissions as the RPM, the long argument lists in `main.c` are now structures, and `ui.c` is split into the event loop (`ui.c`), flow list (`ui_screen.c`), detail view (`ui_detail.c`) and history rendering (`ui_history.c`).
 
 Open:
 

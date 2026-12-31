@@ -1,3 +1,8 @@
+* Thu Dec 31 2026 Sonik Bhoom - 0.2.6.2-1
+- Set the same capture permissions in the DEB as in the RPM.
+- Correct the protocol support claims in the README.
+- Reorganize the command-line and flow UI sources.
+
 * Thu Dec 31 2026 Sonik Bhoom - 0.2.6.1-1
 - Build with exploit mitigations.
 - Log SLL and IPv6 payloads.
