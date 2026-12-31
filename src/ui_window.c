@@ -427,7 +427,7 @@ int sn_ui_detail_navigation_direction(int key, int up_key, int down_key)
     return 0;
 }
 
-bool sn_ui_detail_should_dismiss(int key, int timeout_key, int resize_key)
+bool sn_ui_detail_should_dismiss(int key, int enter_key)
 {
-    return key != timeout_key && key != resize_key;
+    return key == '\n' || key == enter_key;
 }

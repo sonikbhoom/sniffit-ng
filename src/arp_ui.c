@@ -282,7 +282,7 @@ static void move_selection(struct view *view, int direction)
     }
 }
 
-/* Arrows and j/k keep choosing the host; PgUp/PgDn/Home/End scroll the panel; other keys close it. */
+/* Arrows and j/k keep choosing the host; PgUp/PgDn/Home/End scroll the panel; Enter closes it. */
 static void run_panel(struct view *view)
 {
     struct sn_arp_view_layout layout = sn_arp_view_layout(LINES, COLS, view->show_stats);
@@ -348,7 +348,7 @@ static void run_panel(struct view *view)
         } else if (key == CTRL_L) {
             (void)clearok(curscr, TRUE);
             background_changed = true;
-        } else if (key != ERR) {
+        } else if (key == '\n' || key == '\r' || key == KEY_ENTER) {
             break;
         }
         if (background_changed) {

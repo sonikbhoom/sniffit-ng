@@ -727,16 +727,16 @@ static void test_all_full_decode_cli_replay(void)
                       "ENDXYZ", 2000));
     output[0] = '\0';
     output_length = 0U;
-    assert(write(master_fd, "qj\n", 3U) == 3);
+    assert(write(master_fd, "\nj\n", 3U) == 3);
     assert(read_until(master_fd, output, sizeof(output), &output_length,
                       "CIP...ER", 2000));
     output[0] = '\0';
     output_length = 0U;
-    assert(write(master_fd, "qj\n", 3U) == 3);
+    assert(write(master_fd, "\nj\n", 3U) == 3);
     assert(read_until(master_fd, output, sizeof(output), &output_length,
                       "PINGTE", 2000));
     assert(strstr(output, "No payload bytes are retained") == NULL);
-    assert(write(master_fd, "q", 1U) == 1);
+    assert(write(master_fd, "\n", 1U) == 1);
     assert(write(master_fd, "q", 1U) == 1);
     assert(waitpid(child, &status, 0) == child);
     assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
@@ -767,7 +767,7 @@ static void test_all_full_decode_cli_replay(void)
     assert(!read_until(master_fd, output, sizeof(output), &output_length,
                        "FULL DECODE #", 100));
     assert(strstr(output, "ABC...Z9") == NULL);
-    assert(write(master_fd, "q", 1U) == 1);
+    assert(write(master_fd, "\n", 1U) == 1);
     assert(write(master_fd, "q", 1U) == 1);
     assert(waitpid(child, &status, 0) == child);
     assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
@@ -850,7 +850,7 @@ static void test_scancap_cli_replay(void)
     assert(read_until(master_fd, output, sizeof(output), &output_length, "| SCAN xmas", 2000));
     assert(read_until(master_fd, output, sizeof(output), &output_length,
                       "FP tcp:t64:df0:w1024:o=", 2000));
-    assert(write(master_fd, "q", 1U) == 1);
+    assert(write(master_fd, "\n", 1U) == 1);
     assert(write(master_fd, "q", 1U) == 1);
     assert(waitpid(child, &status, 0) == child);
     assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
@@ -1131,7 +1131,7 @@ int main(void)
     assert(write(master_fd, "nn", 2U) == 2);
     output[0] = '\0';
     output_length = 0U;
-    assert(write(master_fd, "q1", 2U) == 2);
+    assert(write(master_fd, "\n1", 2U) == 2);
     assert(read_until(master_fd, output, sizeof(output), &output_length,
                       "host (IPv4 or all):", 1000));
     assert(write(master_fd, "192.168.1.7\n", sizeof("192.168.1.7\n") - 1U) ==
@@ -1175,7 +1175,14 @@ int main(void)
     assert(write(master_fd, "\n", 1U) == 1);
     assert(read_until(master_fd, output, sizeof(output), &output_length,
                       "Services A/B: unknown / SSDP", 1000));
-    assert(write(master_fd, "q", 1U) == 1);
+    /* Only Enter may close the details view. */
+    output[0] = '\0';
+    output_length = 0U;
+    assert(write(master_fd, "fFq1r \x0c", 7U) == 7);
+    assert(read_until(master_fd, output, sizeof(output), &output_length,
+                      "Services A/B: unknown / SSDP", 1000));
+    assert(strstr(output, "host (IPv4 or all):") == NULL);
+    assert(write(master_fd, "\n", 1U) == 1);
 
             assert(write(trigger_pipe[1], "m", 1U) == 1);
             {
@@ -1202,7 +1209,7 @@ int main(void)
                      "Services A/B: mDNS / mDNS", 1000));
             assert(read_until(master_fd, output, sizeof(output), &output_length,
                      "ca fe", 1000));
-            assert(write(master_fd, "q", 1U) == 1);
+            assert(write(master_fd, "\n", 1U) == 1);
 
     output[0] = '\0';
     output_length = 0U;
