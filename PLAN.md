@@ -171,7 +171,7 @@ The user has explicitly authorized development and testing of live capture again
 
 ## Hardening Checkpoint: 2026-12-31
 
-Done in 0.2.6.1: build mitigations, SLL and IPv6 payload logging, `sudo` privilege drop for offline parsing, a pipeline fuzzer, group-restricted RPM capture permissions, warnings on all targets and `SECURITY.md`.
+Done in 0.2.6.1: build mitigations, SLL and IPv6 payload logging, IPv6 CVE-2026-142748 detection, `sudo` privilege drop for offline parsing, a pipeline fuzzer, group-restricted RPM capture permissions, warnings on all targets and `SECURITY.md`.
 
 `scripts/test-package-matrix.sh` did not pass input to its containers, so it reported success without running anything until this date. Treat earlier results from the script as unverified. With the fix, Debian 12 and Fedora latest install checks passed.
 
