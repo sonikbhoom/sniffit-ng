@@ -22,7 +22,12 @@ Sniffit NG 0.2.6.1 is a lightweight terminal network monitor and packet analyzer
 
 Use Sniffit NG only on systems and networks you own or have permission to monitor. Normal display shows summaries, not packet contents. Packet recording and payload viewing are separate, opt-in features with privacy checks.
 
-Version 0.2.6 expands bounded protocol support across IPv6, non-IP Ethernet, routing and tunnel framing. It includes Ethernet and SLL link parsing, VLAN tagging, direct TCP/UDP, IPv6 extension and fragmentation handling, packet-local DHCPv6/OSPFv3/RIPng summaries, LLDP/CDP/STP/RSTP/LACP fixed metadata and state observations, RIP/IS-IS/HSRP/GLBP routing summaries, and MPLS, IP-in-IP, VXLAN and Geneve fixed headers. It also adds passive SSH split-banner metadata and packet-local KEXINIT summaries. Deeper route inference, live topology election correctness, inner-tunnel dispatch and TCP stream reassembly remain outside scope.
+Version 0.2.6 expands bounded protocol support across IPv6, non-IP Ethernet, routing and tunnel framing. It includes Ethernet and SLL link parsing, VLAN tagging, direct TCP/UDP, IPv6 extension and fragmentation handling, packet-local DHCPv6/OSPFv3/RIPng summaries, and RIP/HSRP/GLBP packet summaries. It also adds passive SSH split-banner metadata and packet-local KEXINIT summaries. LLDP, CDP, STP/RSTP, LACP, IS-IS, MPLS, IP-in-IP, VXLAN and Geneve decoders are built and tested but the application does not display them yet. Deeper route inference, live topology election correctness, inner-tunnel dispatch and TCP stream reassembly remain outside scope.
+
+### Unreleased
+
+- The DEB restricts the capture programs to the `sniffit` group, as the RPM does.
+- Corrected protocol support claims: several decoders are not yet shown by the application.
 
 ### Recent updates in 0.2.6.1
 
@@ -36,8 +41,8 @@ Version 0.2.6 expands bounded protocol support across IPv6, non-IP Ethernet, rou
 
 ### Recent updates in 0.2.6
 
-- Added bounded STP/RSTP, LACP, RIP/IS-IS/HSRP/GLBP state observations and fixed routing metadata.
-- Added LLDP/CDP identifier summaries, MPLS/IP-in-IP/VXLAN/Geneve fixed headers, BGP UPDATE and OSPF LSA fixed section counts.
+- Added bounded STP/RSTP, LACP, RIP/IS-IS/HSRP/GLBP state tracking and fixed routing metadata. The tracked state is not yet displayed.
+- Added LLDP/CDP and MPLS/IP-in-IP/VXLAN/Geneve decoder functions, not yet displayed by the application, plus BGP UPDATE and OSPF LSA fixed section counts.
 - Added OSPFv3 Hello fixed fields and DHCPv6 relay-depth policy.
 - Added target-native Debian 12/Fedora latest package matrix and a fail-closed user RPM signing script.
 - Inner tunnel dispatch, live topology/route correctness, AS-path/NLRI bodies, OSPF LSA bodies and general TCP stream reassembly remain separate open work.
@@ -60,7 +65,7 @@ Version 0.2.6 expands bounded protocol support across IPv6, non-IP Ethernet, rou
 
 - Live capture and saved pcap files on Ethernet and Linux cooked v1 (SLL) links.
 - IPv4 and IPv6 connections, packet counts, traffic rates, address and port filters, and packet error counts.
-- Short summaries for TCP, UDP, Telnet negotiation/control, HTTP/1.x, TLS records, DNS and mDNS/DNS-SD, DHCPv4/BOOTP and DHCPv6, NTP, SNMP, Syslog, RADIUS, TACACS+, QUIC, RTP/RTCP, ICMP/ICMPv6, IGMP, VRRP, GRE outer headers, MPLS label stacks, IP-in-IP outer headers, VXLAN/Geneve fixed headers, OSPFv2/OSPFv3 fixed headers and LSA counts, bounded RIP/RIPng route-entry metadata, IS-IS fixed headers, HSRPv1/GLBP fixed fields, STP/RSTP fixed BPDU headers, and BGP fixed message/UPDATE section counts.
+- Short summaries for TCP, UDP, Telnet negotiation/control, HTTP/1.x, TLS records, DNS and mDNS/DNS-SD, DHCPv4/BOOTP and DHCPv6, NTP, SNMP, Syslog, RADIUS, TACACS+, QUIC, RTP/RTCP, ICMP/ICMPv6, IGMP, VRRP, GRE outer headers, OSPFv2/OSPFv3 fixed headers and LSA counts, bounded RIP/RIPng route-entry metadata, HSRPv1/GLBP fixed fields, and BGP fixed message/UPDATE section counts.
 - mDNS on UDP/5353 is decoded by default into bounded question and resource-record summaries. TXT values are printable-sanitized and capped; regular DNS/53 TXT values remain hidden. Full mDNS packet hex requires `mdns_full_decode = true` and the shared sensitive-data decode acknowledgment. Native mDNS uses link-local multicast and does not cross subnets or VLANs without a reflector or proxy. Enterprise networks commonly restrict it; where permitted or reflected, service names and TXT metadata are visible. Capture only networks you are authorized to monitor.
 - Press `5` to filter by `tcp`, `udp`, `icmp`, `igmp`, `vrrp`, `bgp`, `dhcp4`, `gre`, `ospf2`, or `all`. BGP and DHCPv4 match their transport ports; selecting them does not require each packet to contain a complete protocol message. IPv6 flows are grouped separately by family and retain family-aware endpoints and decode history.
 - A terminal view with connection details, basic source/destination filters, configurable TCP/UDP priority ports, a 40-column compact fallback, and text markers for priority/local flows.
@@ -70,7 +75,7 @@ Version 0.2.6 expands bounded protocol support across IPv6, non-IP Ethernet, rou
 - TCP/443 connections are grouped by the two IP endpoints and the HTTPS service port, independent of ephemeral client ports. The same flow can include repeated connections and reverse traffic; the wildcard client endpoint is shown as `*` and the session expires after five minutes without traffic. This is aggregation, not proof that connections share a TCP 4-tuple or that a connection remains established.
 - UDP port 1900 is labeled SSDP as a service hint. Recognized UPnP discovery searches, announcements, and replies show the message type and discovery target (`ST` or `NT`) in flow details. The monitor does not send discovery requests or fetch advertised device URLs.
 - Per-flow detail-pane security advisories for recognized cleartext or unauthenticated services, kept separate from protocol summaries.
-- Optional non-IP Ethernet classification for LLDP, STP/RSTP, LACP and CDP. Bounded LLDP TLV summaries report mandatory chassis/port subtypes and TTL; CDP fixed headers report version, TTL and TLV count; LACP reports Actor/Partner keys and states. STP/RSTP fixed BPDU summaries report fixed-header fields. STP/RSTP topology election, LACP partner/control observations, RIP route observations, IS-IS adjacency, HSRP active/standby fields and GLBP virtual-forwarder fields are bounded and packet-time expired. Live topology quality and route correctness remain separate evidence gaps. This identifies bounded link-layer frames and does not claim neighbor-state or topology decoding.
+- Not yet displayed: LLDP, CDP, STP/RSTP, LACP, IS-IS, MPLS and IP-in-IP frames produce no flow or summary, and VXLAN and Geneve appear as ordinary UDP flows. Their decoders exist and are tested but are not connected. STP, LACP, IS-IS, RIP, HSRP and GLBP state is tracked in memory and not shown.
 - SSH `raw` mode retains link/IPv4/TCP headers and a bounded sanitized identification banner, but does not store or display SSH payload bytes or ASCII payload dumps.
 
 These are summaries, not complete protocol decoders. IPv6 foundation support includes synthetic/offline and authorized loopback live validation; production IPv6 traffic and deeper routing state remain open. TCP is not reassembled across packets, so a message split between packets may be missed. HTTPS contents are not decrypted. Sniffit limits how many connections and details it keeps in memory. Multi-day use still needs longer testing.
@@ -198,13 +203,13 @@ getcap /usr/local/bin/sniffit-ng
 /usr/local/bin/sniffit-ng --interface lo
 ```
 
-The RPM does this for you; only add yourself to the group:
+The RPM does this for you, as does the DEB from the release after 0.2.6.1; only add yourself to the group:
 
 ```sh
 sudo usermod -aG sniffit "$USER"   # log in again to take effect
 ```
 
-It installs `sniffit-ng`, `sniffit-dns`, `sniffit-lan`, `sniffit-routing`, `sniffit-scancap` and `arpwatch-ng-tui` as `root:sniffit`, mode `0750`, with `CAP_NET_RAW`. Users outside the group cannot run them, including for offline replay. The DEB and manual installs set no permissions or capabilities.
+It installs `sniffit-ng`, `sniffit-dns`, `sniffit-lan`, `sniffit-routing`, `sniffit-scancap` and `arpwatch-ng-tui` as `root:sniffit`, mode `0750`, with `CAP_NET_RAW`. Users outside the group cannot run them, including for offline replay. Manual installs set no permissions or capabilities.
 
 Replaying or inspecting a capture under `sudo` opens the file, then drops to the invoking user before reading any packet, so a root-only capture stays readable. Output files are created as that user. A direct root login has no user to drop to: Sniffit warns and continues. Run offline analysis as a regular user where you can.
 
@@ -219,7 +224,7 @@ cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 cmake --build build/release --target package
 ```
 
-For a disposable Debian 12/Fedora latest package matrix, run `scripts/test-package-matrix.sh --all`. Artifacts stay under `~/sniffit-private/package-matrix/`; use `--debian12` or `--fedora` to run one target. Packages are written to `build/release/packages/` and include the Apache-2.0 license text. RPM signing is off by default. To inspect tooling and existing secret keys, run `scripts/sign-rpm-package.sh --check-only`. To sign a package, use `scripts/sign-rpm-package.sh --package FILE.rpm --key KEY_ID`; the script prompts for confirmation and verifies `rpm --checksig` after signing. When a release signing key and `rpmsign` are available, set `SNIFFIT_NG_RPM_SIGNING_KEY` and run `scripts/sign-rpm-package.sh --package build/release/packages/sniffit-ng-VERSION-x86_64.rpm`; the script refuses to sign without the key, tooling or secret key. Runtime dependencies are declared/discovered by CPack. The RPM sets capture permissions as described above; the DEB sets no file capabilities, so configure capture privilege separately after installing it. Never assign `CAP_NET_RAW` to a developer-writable executable. Review the license and package dependencies before redistribution.
+For a disposable Debian 12/Fedora latest package matrix, run `scripts/test-package-matrix.sh --all`. Artifacts stay under `~/sniffit-private/package-matrix/`; use `--debian12` or `--fedora` to run one target. Packages are written to `build/release/packages/` and include the Apache-2.0 license text. RPM signing is off by default. To inspect tooling and existing secret keys, run `scripts/sign-rpm-package.sh --check-only`. To sign a package, use `scripts/sign-rpm-package.sh --package FILE.rpm --key KEY_ID`; the script prompts for confirmation and verifies `rpm --checksig` after signing. When a release signing key and `rpmsign` are available, set `SNIFFIT_NG_RPM_SIGNING_KEY` and run `scripts/sign-rpm-package.sh --package build/release/packages/sniffit-ng-VERSION-x86_64.rpm`; the script refuses to sign without the key, tooling or secret key. Runtime dependencies are declared/discovered by CPack. The RPM and DEB set capture permissions as described above. Never assign `CAP_NET_RAW` to a developer-writable executable. Review the license and package dependencies before redistribution.
 
 ## Privacy and Ethical Use
 
@@ -231,7 +236,7 @@ By default, built-in flow summaries and protocol details do not display packet c
 
 Do not use Sniffit NG or an extension to bypass encryption or access controls. Circumvention may violate applicable law, including anti-circumvention provisions of the U.S. DMCA (17 U.S.C. 1201); laws, exceptions, and exemptions vary by jurisdiction and circumstance. This project is not legal advice. See the [U.S. Copyright Office DMCA information](https://www.copyright.gov/dmca/).
 
-**TODO:** Obtain qualified legal review of the project's anti-circumvention and authorized-analysis policy before broad distribution.
+This policy has not had a qualified legal review.
 
 A pcap file can contain complete packet contents. `--write-pcap FILE` therefore requires an interactive privacy and authorization acknowledgment. Sniffit creates a new owner-only file and refuses to overwrite an existing file. Live recording starts only after capture privileges have been dropped.
 
