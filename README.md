@@ -142,6 +142,27 @@ Select a connection and press Enter to see details; Enter, `q` or `Esc` closes t
 
 The Sniffit frontend startup checklist defaults to four seconds and appears before live capture opens or replay begins. A spinner in the bottom row indicates the wait. Set `startup_delay_ms = 0` to suppress it, or use a value from 1 to 60000 for a timed display. Set `startup_wait_for_space = true` to wait for Space instead of a timeout; this overrides a zero delay. Space also dismisses the timed checklist early. These settings are config-only. Noninteractive or unsupported terminals skip the checklist and keep enabled-sensitive-feature warnings on stderr. Config acknowledgments and the separate recording confirmation are unchanged. The separate `arpwatch-ng-tui` uses its own startup behavior.
 
+#### Updating the config file
+
+A newer release never needs a config change to start: an option your file lacks uses its default. To bring a file up to date, run:
+
+```sh
+sniffit-ng --update-config
+arpwatch-ng-tui --update-config
+```
+
+Add `--config FILE` for a file in another place. The program rebuilds the file from its current example and copies your settings into it. The previous file, including your own comments, is kept as `config.bak`. Settings it cannot use are listed and left commented out. A missing file is created.
+
+At startup in a terminal, the programs also:
+
+- create the default config file if there is none;
+- offer to update a file that does not load, and change nothing unless you answer `y`;
+- name any current options the file lacks.
+
+Runs without a terminal never write a config file. The programs also refuse to write a file owned by another user, so run the update without `sudo`.
+
+An acknowledgment line is never added for you. If your file has one of the older, narrower lines, you are shown the current one and asked before it is added.
+
 #### Startup checklist settings
 
 The checklist reflects the effective settings for this run. Config options belong in the Sniffit NG config file; command-line-only controls are not config keys.
