@@ -61,6 +61,35 @@ Version 0.2.6 expands bounded protocol support across IPv6, non-IP Ethernet, rou
 - The 0.1.7 release includes the standalone `sniffit-scancap` SQLite frontend and brings together the IPv4 monitor, ARP observer, focused service profiles, and offline analysis tools on `main`.
 - Test-owned large flow and monitor fixtures are heap-backed or static-backed in ASan/UBSan builds so the focused suites exercise behavior instead of overflowing the test stack.
 
+## Themes
+
+Four built-in themes change colours and borders. They change nothing else: layout, keys and markers stay the same.
+
+| Theme | Look |
+|---|---|
+| `simple` | The default. Your terminal's own background with plain lines. |
+| `cool` | Light background, soft blues and solid block borders. |
+| `neo` | Green on black; local addresses are bright and bold. |
+| `unicorn` | Pink, light blue, white and yellow on plum. |
+
+Choose one for a single run with `--theme neo`, or set `theme = neo` in the config file of `sniffit-ng` or `arpwatch-ng-tui`. `--theme` overrides the config. Themes look best on a 256-colour terminal; 8-colour terminals get a close substitute, and terminals without colour are unaffected.
+
+The images below show the programs running on made-up traffic with documentation addresses. Your terminal's font and palette will differ.
+
+### Connection list
+
+![The connection list in the simple, cool, neo and unicorn themes](examples/theme-list-redacted.png)
+
+### Connection details
+
+![The connection details view in the simple, cool, neo and unicorn themes](examples/theme-details-redacted.png)
+
+### ARP viewer
+
+![The ARP viewer with a host panel in the simple, cool, neo and unicorn themes](examples/theme-arp-redacted.png)
+
+To add a theme, add one entry to the table in `src/theme.c` and its name to `SN_THEME_NAMES` in `include/sniffit_ng/theme.h`.
+
 ## Screenshots
 
 ![Sniffit NG live connection monitor with addresses redacted](examples/main-redacted.png)
@@ -107,21 +136,6 @@ The ARP viewer reads `/usr/share/arp-scan/ieee-oui.txt` once when available. It 
 Select a connection and press Enter to see details; Enter, `q` or `Esc` closes them, so `qq` or `Esc Esc` quits. The filter, focus and reset keys keep working while details are open. Use arrow keys or `j`/`k` to move between connections. Keys `1` through `4` set source/destination address and port filters. These filters change what is displayed, not what is captured or counted. In live mode, the interface IPv4 and matching flow addresses use muted green when supported. Ports in `ui_priority` are highlighted red when either endpoint matches, including on the selected row; priority flows sort first, then by total observed bytes descending, with endpoint order as a deterministic tie-break. The default priority list is `22/tcp,23/tcp`; see the configuration section below to customize it. The local-address cue yields to priority red, while non-priority selected rows retain the normal focus highlight. See the [development plan](PLAN.md) for planned filters and protocol work.
 
 The Sniffit frontend startup checklist defaults to four seconds and appears before live capture opens or replay begins. A spinner in the bottom row indicates the wait. Set `startup_delay_ms = 0` to suppress it, or use a value from 1 to 60000 for a timed display. Set `startup_wait_for_space = true` to wait for Space instead of a timeout; this overrides a zero delay. Space also dismisses the timed checklist early. These settings are config-only. Noninteractive or unsupported terminals skip the checklist and keep enabled-sensitive-feature warnings on stderr. Config acknowledgments and the separate recording confirmation are unchanged. The separate `arpwatch-ng-tui` uses its own startup behavior.
-
-#### Themes
-
-Four built-in themes change colours and borders. They change nothing else: layout, keys and markers stay the same.
-
-| Theme | Look |
-|---|---|
-| `simple` | The default. Your terminal's own background with plain lines. |
-| `cool` | Light background, soft blues and solid block borders. |
-| `neo` | Green on black; local addresses are bright and bold. |
-| `unicorn` | Pink, light blue, white and yellow on plum. |
-
-Choose one for a single run with `--theme neo`, or set `theme = neo` in the config file of `sniffit-ng` or `arpwatch-ng-tui`. `--theme` overrides the config. Themes look best on a 256-colour terminal; 8-colour terminals get a close substitute, and terminals without colour are unaffected.
-
-To add a theme, add one entry to the table in `src/theme.c` and its name to `SN_THEME_NAMES` in `include/sniffit_ng/theme.h`.
 
 #### Startup checklist settings
 
