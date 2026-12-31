@@ -26,11 +26,12 @@ struct sn_config_profile {
 };
 
 /*
- * Creates path, or rewrites it after saving a backup. answers may be NULL; consent is then
- * never added. Returns false and leaves the file unchanged on failure.
+ * Creates path, or rewrites it after saving a backup. assignment is a "key = value" line to store,
+ * or NULL. answers may be NULL; consent is then never added. Returns false and leaves the file
+ * unchanged on failure.
  */
 bool sn_config_update(const char *path, const struct sn_config_profile *profile,
-                      FILE *answers, FILE *report);
+                      const char *assignment, FILE *answers, FILE *report);
 /* Lists example options that the file does not mention; returns how many. */
 size_t sn_config_missing_options(const char *path, const struct sn_config_profile *profile,
                                  char *names, size_t names_capacity);

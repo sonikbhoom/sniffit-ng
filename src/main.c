@@ -154,7 +154,7 @@ static void print_usage(FILE *stream, const char *program)
     if (SNIFFIT_NG_SCAN_DATABASE) {
         fprintf(stream, "       %s [--read-pcap FILE|--interface DEVICE] --scan-db ABSOLUTE_DIR\n", program);
     }
-    fprintf(stream, "       %s --update-config [--config FILE]\n", program);
+    fprintf(stream, "       %s --update-config [--config FILE] [--theme NAME]\n", program);
     fprintf(stream, "       %s --help | --version\n", program);
     fprintf(stream, "Interactive runs accept --theme NAME: " SN_THEME_NAMES "\n");
 }
@@ -738,8 +738,14 @@ int main(int argc, char **argv)
     }
 
     if (update_config) {
-        if (argc != (config_path != NULL ? 4 : 2)) {
+        char assignment[SN_CONFIG_THEME_CAPACITY + sizeof("theme = ")];
+
+        if (argc != 2 + (config_path != NULL ? 2 : 0) + (theme_name != NULL ? 2 : 0)) {
             print_usage(stderr, argv[0]);
+            return 2;
+        }
+        if (theme_name != NULL && sn_theme_find(theme_name) == NULL) {
+            fprintf(stderr, "%s: unknown theme; choose " SN_THEME_NAMES "\n", argv[0]);
             return 2;
         }
         if (config_path == NULL) {
@@ -749,7 +755,11 @@ int main(int argc, char **argv)
             }
             config_path = default_path;
         }
+        if (theme_name != NULL) {
+            (void)snprintf(assignment, sizeof(assignment), "theme = %s", theme_name);
+        }
         return sn_config_update(config_path, &sn_sniffit_config_profile,
+                                theme_name != NULL ? assignment : NULL,
                                 isatty(STDIN_FILENO) ? stdin : NULL, stderr) ? 0 : 1;
     }
 

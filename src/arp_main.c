@@ -18,7 +18,7 @@
 #include "sniffit_ng/arp_ui.h"
 
 #define USAGE "Usage: arpwatch-ng-tui (--read-pcap FILE | --interface DEVICE) [--config FILE] [--hosts | --tui] [--theme NAME]\n" \
-              "       arpwatch-ng-tui --update-config [--config FILE]\n" \
+              "       arpwatch-ng-tui --update-config [--config FILE] [--theme NAME]\n" \
               "Themes: " SN_THEME_NAMES "\n" \
               "Default config: $XDG_CONFIG_HOME/arpwatch-ng/config or ~/.config/arpwatch-ng/config"
 #define LIVE_CAPTURE_BATCH_CAPACITY 64U
@@ -332,8 +332,14 @@ int main(int argc, char **argv)
         }
     }
     if (update_config) {
-        if (argc != (config_path != NULL ? 4 : 2)) {
+        char assignment[SN_ARP_THEME_CAPACITY + sizeof("theme = ")];
+
+        if (argc != 2 + (config_path != NULL ? 2 : 0) + (theme_name != NULL ? 2 : 0)) {
             fputs(USAGE "\n", stderr);
+            return 2;
+        }
+        if (theme_name != NULL && sn_theme_find(theme_name) == NULL) {
+            fputs("unknown theme; choose " SN_THEME_NAMES "\n", stderr);
             return 2;
         }
         if (config_path == NULL) {
@@ -344,7 +350,11 @@ int main(int argc, char **argv)
             }
             config_path = default_config_path;
         }
+        if (theme_name != NULL) {
+            (void)snprintf(assignment, sizeof(assignment), "theme = %s", theme_name);
+        }
         return sn_config_update(config_path, &sn_arp_config_profile,
+                                theme_name != NULL ? assignment : NULL,
                                 isatty(STDIN_FILENO) ? stdin : NULL, stderr) ? 0 : 1;
     }
     if ((pcap_path == NULL) == (interface_name == NULL) || (show_hosts && use_tui)) {
