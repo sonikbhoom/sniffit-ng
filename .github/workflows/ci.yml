@@ -43,6 +43,14 @@ jobs:
           set -e
           listing=$(rpm -qp --qf '[%{FILEMODES:perms} %{FILEUSERNAME}:%{FILEGROUPNAME} %{FILECAPS} %{FILENAMES}\n]' build/package/packages/*.rpm)
           test "$(grep -c -- '^-rwxr-x--- root:sniffit cap_net_raw=p /usr/bin/' <<<"$listing")" -eq 6
+      - name: Verify DEB capture permissions
+        run: |
+          set -e
+          sudo apt-get install --yes ./build/package/packages/*.deb
+          for program in sniffit-ng sniffit-dns sniffit-lan sniffit-routing sniffit-scancap arpwatch-ng-tui; do
+            test "$(stat -c '%a %U:%G' /usr/bin/$program)" = '750 root:sniffit'
+            getcap /usr/bin/$program | grep -q 'cap_net_raw=p'
+          done
       - name: Verify binary hardening
         run: |
           set -e
