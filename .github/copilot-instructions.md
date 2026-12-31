@@ -49,7 +49,7 @@ There is no separate lint target or lint workflow. GCC and Clang builds enable `
 - Public module interfaces live in `include/sniffit_ng/`; implementation-only decoder declarations live in `src/`. The root CMake file builds these modules as static libraries and links them into `sniffit-ng`.
 - Live capture must drop elevated capture privileges before packet processing/UI work. Payload logging and full-packet recording are separate opt-in paths with their own interactive acknowledgments; do not merge them with the default metadata summaries.
 - Offline replay and inspection drop `sudo` privileges after opening the file (`sn_drop_privileges_for_offline`), before reading packets.
-- The RPM installs the capture programs as `root:sniffit`, mode `0750`, with `cap_net_raw`. A new capture program must be added to that list in `CMakeLists.txt` and the CI count.
+- The RPM and DEB install the capture programs as `root:sniffit`, mode `0750`, with `cap_net_raw`. A new capture program must be added to the list in `CMakeLists.txt`, `packaging/deb/postinst` and the CI counts.
 
 ## Codebase-specific conventions
 

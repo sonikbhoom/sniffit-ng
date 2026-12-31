@@ -57,6 +57,8 @@ find /work/build/packages -maxdepth 1 -type f -name '*.deb' -exec cp -f {} /work
 package=$(find /work/packages -maxdepth 1 -name '*.deb' -print -quit)
 dpkg -i "$package" >/dev/null 2>&1 || true
 apt-get install -y -qq -f >/dev/null
+test "$(stat -c '%a %U:%G' /usr/bin/sniffit-ng)" = '750 root:sniffit'
+getcap /usr/bin/sniffit-ng | grep -q 'cap_net_raw=p'
 count=0
 for exe in /usr/bin/sniffit-ng /usr/bin/sniffit-dns /usr/bin/sniffit-lan /usr/bin/sniffit-routing /usr/bin/sniffit-scancap /usr/bin/arpwatch-ng-tui
 do
