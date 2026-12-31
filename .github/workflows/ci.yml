@@ -38,6 +38,11 @@ jobs:
         run: cmake -S . -B build/package -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
       - name: Build unsigned RPM and DEB
         run: cmake --build build/package --target package --parallel 2
+      - name: Verify RPM capture permissions
+        run: |
+          set -e
+          listing=$(rpm -qp --qf '[%{FILEMODES:perms} %{FILEUSERNAME}:%{FILEGROUPNAME} %{FILECAPS} %{FILENAMES}\n]' build/package/packages/*.rpm)
+          test "$(grep -c -- '^-rwxr-x--- root:sniffit cap_net_raw=p /usr/bin/' <<<"$listing")" -eq 6
       - name: Verify binary hardening
         run: |
           set -e

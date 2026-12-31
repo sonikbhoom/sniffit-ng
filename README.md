@@ -182,6 +182,14 @@ getcap /usr/local/bin/sniffit-ng
 /usr/local/bin/sniffit-ng --interface lo
 ```
 
+The RPM does this for you; only add yourself to the group:
+
+```sh
+sudo usermod -aG sniffit "$USER"   # log in again to take effect
+```
+
+It installs the capture programs as `root:sniffit`, mode `0750`, with `CAP_NET_RAW`. Users outside the group cannot run them, including for offline replay. The DEB and manual installs set no permissions or capabilities.
+
 Sniffit uses that capability only while opening the capture source, then drops it before processing packets or entering the terminal view. Never set capabilities on a binary that ordinary users can modify. Promiscuous capture may need additional privileges. Only Ethernet and Linux cooked v1 (SLL) are supported currently. In live mode, the title bar shows the selected interface and its IPv4 address when available.
 
 ### RPM and DEB Packages
@@ -193,7 +201,7 @@ cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 cmake --build build/release --target package
 ```
 
-For a disposable Debian 12/Fedora latest package matrix, run `scripts/test-package-matrix.sh --all`. Artifacts stay under `~/sniffit-private/package-matrix/`; use `--debian12` or `--fedora` to run one target. Packages are written to `build/release/packages/` and include the Apache-2.0 license text. RPM signing is off by default. To inspect tooling and existing secret keys, run `scripts/sign-rpm-package.sh --check-only`. To sign a package, use `scripts/sign-rpm-package.sh --package FILE.rpm --key KEY_ID`; the script prompts for confirmation and verifies `rpm --checksig` after signing. When a release signing key and `rpmsign` are available, set `SNIFFIT_NG_RPM_SIGNING_KEY` and run `scripts/sign-rpm-package.sh --package build/release/packages/sniffit-ng-VERSION-x86_64.rpm`; the script refuses to sign without the key, tooling or secret key. Runtime dependencies are declared/discovered by CPack; generated packages do not set file capabilities. Configure capture privilege separately after installation, and never assign `CAP_NET_RAW` to a developer-writable executable. Review the license and package dependencies before redistribution.
+For a disposable Debian 12/Fedora latest package matrix, run `scripts/test-package-matrix.sh --all`. Artifacts stay under `~/sniffit-private/package-matrix/`; use `--debian12` or `--fedora` to run one target. Packages are written to `build/release/packages/` and include the Apache-2.0 license text. RPM signing is off by default. To inspect tooling and existing secret keys, run `scripts/sign-rpm-package.sh --check-only`. To sign a package, use `scripts/sign-rpm-package.sh --package FILE.rpm --key KEY_ID`; the script prompts for confirmation and verifies `rpm --checksig` after signing. When a release signing key and `rpmsign` are available, set `SNIFFIT_NG_RPM_SIGNING_KEY` and run `scripts/sign-rpm-package.sh --package build/release/packages/sniffit-ng-VERSION-x86_64.rpm`; the script refuses to sign without the key, tooling or secret key. Runtime dependencies are declared/discovered by CPack. The RPM sets capture permissions as described above; the DEB sets no file capabilities, so configure capture privilege separately after installing it. Never assign `CAP_NET_RAW` to a developer-writable executable. Review the license and package dependencies before redistribution.
 
 ## Privacy and Ethical Use
 

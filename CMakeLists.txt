@@ -278,6 +278,11 @@ install(FILES LICENSE
 install(FILES sniffit-ng.conf.example
     DESTINATION ${CMAKE_INSTALL_DATADIR}/sniffit-ng
 )
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    install(FILES packaging/sniffit-ng.sysusers
+        DESTINATION lib/sysusers.d
+        RENAME sniffit-ng.conf)
+endif()
 install(FILES arpwatch-ng.conf.example
     DESTINATION ${CMAKE_INSTALL_DATADIR}/arpwatch-ng
 )
@@ -657,6 +662,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(CPACK_RPM_PACKAGE_LICENSE "Apache-2.0")
     set(CPACK_RPM_PACKAGE_AUTOREQPROV ON)
     set(CPACK_RPM_PACKAGE_REQUIRES "python3")
+    # Only members of the sniffit group may run the capture programs.
+    set(CPACK_RPM_PACKAGE_REQUIRES_PRE "shadow-utils")
+    set(CPACK_RPM_PRE_INSTALL_SCRIPT_FILE "${CMAKE_CURRENT_SOURCE_DIR}/packaging/rpm-pre-install.sh")
+    set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION /usr/lib/sysusers.d)
+    set(CPACK_RPM_USER_FILELIST "")
+    foreach(program sniffit-ng sniffit-dns sniffit-lan sniffit-routing sniffit-scancap arpwatch-ng-tui)
+        list(APPEND CPACK_RPM_USER_FILELIST
+            "%attr(0750, root, sniffit) %caps(cap_net_raw=p) /usr/bin/${program}")
+    endforeach()
     set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Sniffit NG maintainers")
     set(CPACK_DEBIAN_PACKAGE_SECTION "net")
     set(CPACK_DEBIAN_PACKAGE_DEPENDS
