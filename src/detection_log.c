@@ -15,12 +15,17 @@
 #define COALESCE_CAPACITY 256U
 #define COALESCE_SECONDS 60LL
 
-struct coalesce_entry {
-    bool active;
-    uint8_t source[4];
-    uint8_t destination[4];
+struct request_endpoints {
+    int family;
+    uint8_t source[16];
+    uint8_t destination[16];
     uint16_t source_port;
     uint16_t destination_port;
+};
+
+struct coalesce_entry {
+    bool active;
+    struct request_endpoints endpoints;
     unsigned int evidence;
     int64_t last_seen;
 };
@@ -139,18 +144,26 @@ struct sn_detection_log *sn_detection_log_open(const char *path,
     return log;
 }
 
-static bool coalesce(struct sn_detection_log *log, const struct sn_packet_view *view,
-                     const struct sn_nemesiis_result *result, int64_t seconds,
-                     uint16_t source_port, uint16_t destination_port)
+static bool same_endpoints(const struct request_endpoints *first,
+                           const struct request_endpoints *second)
+{
+    return first->family == second->family &&
+           memcmp(first->source, second->source, sizeof(first->source)) == 0 &&
+           memcmp(first->destination, second->destination, sizeof(first->destination)) == 0 &&
+           first->source_port == second->source_port &&
+           first->destination_port == second->destination_port;
+}
+
+static bool coalesce(struct sn_detection_log *log,
+                     const struct request_endpoints *endpoints,
+                     const struct sn_nemesiis_result *result, int64_t seconds)
 {
     struct coalesce_entry *oldest = &log->coalesce[0];
 
     for (size_t index = 0U; index < COALESCE_CAPACITY; ++index) {
         struct coalesce_entry *entry = &log->coalesce[index];
 
-        if (entry->active && memcmp(entry->source, view->source_ipv4, 4U) == 0 &&
-            memcmp(entry->destination, view->destination_ipv4, 4U) == 0 &&
-            entry->source_port == source_port && entry->destination_port == destination_port &&
+        if (entry->active && same_endpoints(&entry->endpoints, endpoints) &&
             entry->evidence == result->evidence && seconds >= entry->last_seen &&
             seconds - entry->last_seen < COALESCE_SECONDS) {
             entry->last_seen = seconds;
@@ -162,54 +175,80 @@ static bool coalesce(struct sn_detection_log *log, const struct sn_packet_view *
     }
     memset(oldest, 0, sizeof(*oldest));
     oldest->active = true;
-    memcpy(oldest->source, view->source_ipv4, 4U);
-    memcpy(oldest->destination, view->destination_ipv4, 4U);
-    oldest->source_port = source_port;
-    oldest->destination_port = destination_port;
+    oldest->endpoints = *endpoints;
     oldest->evidence = result->evidence;
     oldest->last_seen = seconds;
     return false;
 }
 
+static bool detect_request(const struct sn_capture_packet *packet,
+                           struct request_endpoints *endpoints,
+                           struct sn_nemesiis_result *result)
+{
+    struct sn_packet_view view;
+    struct sn_ipv6_packet_view ipv6_view;
+
+    *endpoints = (struct request_endpoints){0};
+    if (sn_packet_parse_link_ipv4(packet->data, packet->captured_length,
+                                  packet->link_type, &view) == SN_PACKET_OK) {
+        if (view.protocol != 6U || view.fragment_offset != 0U ||
+            !view.transport_header_present || view.transport == NULL ||
+            view.transport_length < 4U) {
+            return false;
+        }
+        *result = sn_nemesiis_detect(&view);
+        endpoints->family = AF_INET;
+        memcpy(endpoints->source, view.source_ipv4, sizeof(view.source_ipv4));
+        memcpy(endpoints->destination, view.destination_ipv4, sizeof(view.destination_ipv4));
+        endpoints->source_port = read_be16(view.transport);
+        endpoints->destination_port = read_be16(view.transport + 2U);
+    } else if (sn_packet_parse_link_ipv6(packet->data, packet->captured_length,
+                                         packet->link_type, &ipv6_view) == SN_PACKET_OK) {
+        if (ipv6_view.next_header != 6U || !ipv6_view.transport_header_present) {
+            return false;
+        }
+        *result = sn_nemesiis_detect_tcp(ipv6_view.source_port, ipv6_view.destination_port,
+                                         ipv6_view.payload, ipv6_view.payload_length);
+        endpoints->family = AF_INET6;
+        memcpy(endpoints->source, ipv6_view.source_ipv6, sizeof(endpoints->source));
+        memcpy(endpoints->destination, ipv6_view.destination_ipv6,
+               sizeof(endpoints->destination));
+        endpoints->source_port = ipv6_view.source_port;
+        endpoints->destination_port = ipv6_view.destination_port;
+    } else {
+        return false;
+    }
+    return result->confidence != SN_NEMESIIS_NONE;
+}
+
 bool sn_detection_log_observe_nemesiis(struct sn_detection_log *log,
                                        const struct sn_capture_packet *packet)
 {
-    struct sn_packet_view view;
+    struct request_endpoints endpoints;
     struct sn_nemesiis_result result;
     struct tm utc;
-    char source[INET_ADDRSTRLEN];
-    char destination[INET_ADDRSTRLEN];
+    char source[INET6_ADDRSTRLEN];
+    char destination[INET6_ADDRSTRLEN];
     char stamp[32];
     time_t seconds;
-    uint16_t source_port;
-    uint16_t destination_port;
     int written;
 
     if (log == NULL || packet == NULL || packet->data == NULL) {
         return true;
     }
-    if (sn_packet_parse_link_ipv4(packet->data, packet->captured_length,
-                                  packet->link_type, &view) != SN_PACKET_OK ||
-        view.protocol != 6U || view.fragment_offset != 0U ||
-        !view.transport_header_present || view.transport == NULL ||
-        view.transport_length < 4U) {
+    if (!detect_request(packet, &endpoints, &result)) {
         return true;
     }
-    result = sn_nemesiis_detect(&view);
-    if (result.confidence == SN_NEMESIIS_NONE) {
-        return true;
-    }
-    source_port = read_be16(view.transport);
-    destination_port = read_be16(view.transport + 2U);
     seconds = (time_t)packet->timestamp.tv_sec;
     if (packet->timestamp.tv_sec < 0 || packet->timestamp.tv_usec < 0 ||
         packet->timestamp.tv_usec > 999999 ||
         gmtime_r(&seconds, &utc) == NULL ||
-        inet_ntop(AF_INET, view.source_ipv4, source, sizeof(source)) == NULL ||
-        inet_ntop(AF_INET, view.destination_ipv4, destination, sizeof(destination)) == NULL) {
+        inet_ntop(endpoints.family, endpoints.source, source, sizeof(source)) == NULL ||
+        inet_ntop(endpoints.family, endpoints.destination, destination,
+                  sizeof(destination)) == NULL) {
         return true;
     }
-    if (coalesce(log, &view, &result, (int64_t)seconds, source_port, destination_port)) {
+    if (coalesce(log, &endpoints, &result, (int64_t)seconds)) {
         return true;
     }
     written = snprintf(stamp, sizeof(stamp), "%04d-%02d-%02dT%02d:%02d:%02d.%03ldZ",
@@ -228,8 +267,9 @@ bool sn_detection_log_observe_nemesiis(struct sn_detection_log *log,
         "{\"ts\":\"%s\",\"cve\":\"CVE-2026-142748\",\"proto\":\"tcp\","
         "\"src\":\"%s\",\"sport\":%u,\"dst\":\"%s\",\"dport\":%u,"
         "\"confidence\":\"%s\",\"evidence\":%u}\n",
-        stamp, source, (unsigned int)source_port, destination,
-        (unsigned int)destination_port, sn_nemesiis_confidence_name(result.confidence),
+        stamp, source, (unsigned int)endpoints.source_port, destination,
+        (unsigned int)endpoints.destination_port,
+        sn_nemesiis_confidence_name(result.confidence),
         result.evidence);
     if (written < 0 || fflush(log->stream) != 0) {
         return false;

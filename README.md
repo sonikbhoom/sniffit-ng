@@ -28,6 +28,7 @@ Version 0.2.6 expands bounded protocol support across IPv6, non-IP Ethernet, rou
 
 - Hardened builds: PIE, stack protector, FORTIFY, full RELRO and immediate binding.
 - Payload logging now includes Linux cooked (SLL) and IPv6 traffic.
+- CVE-2026-142748 detection now covers IPv6, including packets with a Destination Options header.
 - `sudo` privileges are dropped before capture files are parsed.
 - The RPM restricts the capture programs to the `sniffit` group.
 - Added a fuzzer for the monitor, IPv6 reassembly and decoders.
@@ -278,7 +279,7 @@ Press Enter on the UDP flow to see the latest retained frame. The Telnet, mDNS, 
 
 The 0.1.7 packet detector implements CVE-2026-142748 / NemesIIS request-attempt detection. CVE-2026-105519 (active IIS path-equivalence RCE) is reserved as a separate, evidence-gated detector in `CVE-PLAN.md`; generic IIS path anomalies are not labeled as that CVE until a verified packet signature exists.
 
-Enable CVE-2026-142748 detection with `enable_cve_2026_142748_detection = true` and the exact acknowledgment below. It is default-off and examines bounded packet-local HTTP request targets on TCP/80; normal TLS application data on TCP/443 remains encrypted and is not inspected. A match is labeled `suspicious` or `attempt`, not successful exploitation. Host-side Windows 4663, ASP.NET compilation, and YARA correlation remain separate from network evidence.
+Enable CVE-2026-142748 detection with `enable_cve_2026_142748_detection = true` and the exact acknowledgment below. It is default-off and examines bounded packet-local HTTP request targets on TCP/80 over IPv4 and IPv6; a request split across TCP segments or IP fragments can be missed. Normal TLS application data on TCP/443 remains encrypted and is not inspected. A match is labeled `suspicious` or `attempt`, not successful exploitation. Host-side Windows 4663, ASP.NET compilation, and YARA correlation remain separate from network evidence.
 
 ```ini
 enable_cve_2026_142748_detection = true
