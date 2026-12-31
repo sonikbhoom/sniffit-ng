@@ -254,6 +254,18 @@ void sn_flow_table_set_nemesiis_detection(struct sn_flow_table *table, bool enab
     }
 }
 
+static void record_nemesiis(struct sn_flow *flow, struct sn_nemesiis_result detection)
+{
+    if (detection.confidence == SN_NEMESIIS_NONE) {
+        return;
+    }
+    flow->nemesiis_confidence = detection.confidence;
+    flow->nemesiis_evidence = detection.evidence;
+    (void)snprintf(flow->security_advisory, sizeof(flow->security_advisory),
+                   "CVE-2026-142748 %s: suspicious IIS/ASP.NET request; not proof of execution",
+                   sn_nemesiis_confidence_name(detection.confidence));
+}
+
 enum sn_flow_update_result sn_flow_table_update_ipv6(
     struct sn_flow_table *table,
     const struct sn_ipv6_packet_view *packet,
@@ -338,6 +350,13 @@ enum sn_flow_update_result sn_flow_table_update_ipv6(
     increment_saturated(&slot->packets[key.direction], 1U);
     increment_saturated(&slot->bytes[key.direction], packet->ipv6_packet_length);
     slot->last_seen_ns = timestamp_ns;
+    if (table->nemesiis_detection && packet->next_header == 6U &&
+        packet->transport_header_present) {
+        record_nemesiis(slot, sn_nemesiis_detect_tcp(packet->source_port,
+                                                     packet->destination_port,
+                                                     packet->payload,
+                                                     packet->payload_length));
+    }
 
     {
         struct sn_packet_decode_record *record =
@@ -516,16 +535,7 @@ enum sn_flow_update_result sn_flow_table_update(
         }
     }
     if (table->nemesiis_detection) {
-        struct sn_nemesiis_result detection = sn_nemesiis_detect(packet);
-
-        if (detection.confidence != SN_NEMESIIS_NONE) {
-            slot->nemesiis_confidence = detection.confidence;
-            slot->nemesiis_evidence = detection.evidence;
-            (void)snprintf(slot->security_advisory,
-                           sizeof(slot->security_advisory),
-                           "CVE-2026-142748 %s: suspicious IIS/ASP.NET request; not proof of execution",
-                           sn_nemesiis_confidence_name(detection.confidence));
-        }
+        record_nemesiis(slot, sn_nemesiis_detect(packet));
     }
     {
         char decoded[SN_PACKET_DECODE_TEXT_CAPACITY];

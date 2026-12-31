@@ -611,6 +611,35 @@ static void test_ipv6_link_headers(void)
                                      &view) == SN_PACKET_UNSUPPORTED);
 }
 
+static void test_ipv6_destination_options(void)
+{
+    uint8_t packet[80U] = {0};
+    struct sn_ipv6_packet_view view;
+
+    packet[0] = 0x60U;
+    write_be16(packet + 4U, 28U);
+    packet[6] = 60U;
+    packet[7] = 64U;
+    packet[40] = 6U;
+    write_be16(packet + 48U, 40000U);
+    write_be16(packet + 50U, 80U);
+    packet[60] = 0x50U;
+
+    assert(sn_packet_parse_ipv6(packet, 68U, &view) == SN_PACKET_OK);
+    assert(view.next_header == 6U && view.extension_header_count == 1U);
+    assert(view.source_port == 40000U && view.destination_port == 80U);
+    assert(view.transport == packet + 48U);
+
+    /* A later fragment carries data, not an options header. */
+    packet[6] = 44U;
+    packet[40] = 60U;
+    write_be16(packet + 42U, 8U);
+    memset(packet + 48U, 0xff, 20U);
+    assert(sn_packet_parse_ipv6(packet, 68U, &view) == SN_PACKET_OK);
+    assert(view.fragmented && view.next_header == 60U);
+    assert(view.transport == packet + 48U);
+}
+
 int main(void)
 {
     test_valid_tcp_and_checksum();
@@ -625,6 +654,7 @@ int main(void)
     test_unsupported_and_invalid_arguments();
     test_ipv6_base_header();
     test_ipv6_extension_headers();
+    test_ipv6_destination_options();
     test_ipv6_icmpv6_and_ndp_metadata();
     test_non_ip_ethernet_protocol_classification();
     test_ipv6_link_headers();
