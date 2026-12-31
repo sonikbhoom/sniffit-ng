@@ -18,11 +18,16 @@ The script supports Fedora now and includes package mappings for other Linux dis
 
 ## Executive Summary
 
-Sniffit NG 0.2.6.4 is a lightweight terminal network monitor and packet analyzer. Watch a network interface live or open a saved capture. Sniffit groups packets into connections, shows traffic in both directions, and displays selected details about supported protocols. This can help you see whether a connection attempt received a reply and where an exchange may have stopped. It cannot prove that an application worked or determine whether traffic is malicious.
+Sniffit NG 0.2.6.5 is a lightweight terminal network monitor and packet analyzer. Watch a network interface live or open a saved capture. Sniffit groups packets into connections, shows traffic in both directions, and displays selected details about supported protocols. This can help you see whether a connection attempt received a reply and where an exchange may have stopped. It cannot prove that an application worked or determine whether traffic is malicious.
 
 Use Sniffit NG only on systems and networks you own or have permission to monitor. Normal display shows summaries, not packet contents. Packet recording and payload viewing are separate, opt-in features with privacy checks.
 
 Version 0.2.6 expands bounded protocol support across IPv6, non-IP Ethernet, routing and tunnel framing. It includes Ethernet and SLL link parsing, VLAN tagging, direct TCP/UDP, IPv6 extension and fragmentation handling, packet-local DHCPv6/OSPFv3/RIPng summaries, and RIP/HSRP/GLBP packet summaries. It also adds passive SSH split-banner metadata and packet-local KEXINIT summaries. LLDP, CDP, STP/RSTP, LACP, IS-IS, MPLS, IP-in-IP, VXLAN and Geneve decoders are built and tested but the application does not display them yet. Deeper route inference, live topology election correctness, inner-tunnel dispatch and TCP stream reassembly remain outside scope.
+
+### Recent updates in 0.2.6.5
+
+- `--update-config` rebuilds a config file from the current example and keeps your settings. See [Updating the config file](#updating-the-config-file).
+- In a terminal, startup creates a missing default config and offers to repair one that does not load.
 
 ### Recent updates in 0.2.6.4
 
