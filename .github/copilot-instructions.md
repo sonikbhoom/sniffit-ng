@@ -2,7 +2,7 @@
 
 ## Build, test, and lint
 
-Run commands from the project root. The project requires a C17 compiler, CMake 3.16+, pkg-config, and development files for libpcap, ncursesw, and libcurl.
+Run commands from the project root. The project requires a C17 compiler, CMake 3.16+, pkg-config, and development files for libpcap, ncursesw, libcurl, and SQLite.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -28,16 +28,17 @@ ctest --test-dir build/sanitizers --output-on-failure
 
 For curses PTY tests, ncurses usually writes only cells that changed. After clearing a captured-output buffer, do not wait for unchanged labels or rows to be resent; assert on the changed text, or explicitly request a full redraw through a UI-supported input before checking the whole screen. When a test injects traffic through a poll callback, synchronize on an acknowledgment from that callback before sending UI input or asserting rendered state; do not rely on timing delays.
 
-The optional packet-parser fuzzer requires Clang with libFuzzer:
+The optional fuzzers require Clang with libFuzzer:
 
 ```sh
 cmake -S . -B build/fuzz -G Ninja -DCMAKE_C_COMPILER=clang \
   -DSNIFFIT_NG_BUILD_PACKET_FUZZER=ON -DBUILD_TESTING=OFF
-cmake --build build/fuzz --target fuzz_packet
+cmake --build build/fuzz --target fuzz_packet fuzz_pipeline
 ./build/fuzz/fuzz_packet -runs=20000 -max_len=2048
+./build/fuzz/fuzz_pipeline -max_total_time=60 -max_len=4096 -dict=tests/fuzz_pipeline.dict
 ```
 
-There is no separate lint target or lint workflow. GCC and Clang builds enable `-Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes`.
+There is no separate lint target or lint workflow. GCC and Clang builds enable `-Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes` on every target, and exploit mitigations by default (`SNIFFIT_NG_ENABLE_HARDENING`). CI checks packaged binaries and RPM permissions.
 
 ## Architecture
 
@@ -47,9 +48,12 @@ There is no separate lint target or lint workflow. GCC and Clang builds enable `
 - `src/protocol_decode.c` dispatches to the focused `src/decode_*.c` protocol summaries. `src/config.c` validates runtime decoder modes and display options. The curses UI in `src/ui.c` renders monitor events and flow details; keep UI presentation separate from packet parsing and decoding.
 - Public module interfaces live in `include/sniffit_ng/`; implementation-only decoder declarations live in `src/`. The root CMake file builds these modules as static libraries and links them into `sniffit-ng`.
 - Live capture must drop elevated capture privileges before packet processing/UI work. Payload logging and full-packet recording are separate opt-in paths with their own interactive acknowledgments; do not merge them with the default metadata summaries.
+- Offline replay and inspection drop `sudo` privileges after opening the file (`sn_drop_privileges_for_offline`), before reading packets.
+- The RPM installs the capture programs as `root:sniffit`, mode `0750`, with `cap_net_raw`. A new capture program must be added to that list in `CMakeLists.txt` and the CI count.
 
 ## Codebase-specific conventions
 
+- Code that consumes packets must handle both link types and both IPv4 and IPv6, or report what it skips.
 - Keep packet parsing length-bounded. Use the supplied captured length and explicit offsets before reading fields; preserve the distinction between malformed, truncated, and unsupported packets in `enum sn_packet_result`. Packet spans are borrowed from libpcap and must not outlive the next capture read; copy data into an explicitly bounded record only when history is required.
 - Decoder functions write into caller-provided buffers and report success/failure. Keep summaries short, bounded, and sanitized; protocol payloads are not TCP-reassembled. A custom decoder is compiled into the process, is not sandboxed, and is dispatched only when `tainted_extensions` is enabled.
 - Retain fixed capacities and limits for flow tables, detail histories, and decoded output. Do not turn bounded metadata summaries into implicit payload display or persistence.

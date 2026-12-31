@@ -2,7 +2,7 @@
 
 ## Standard Procedure
 
-- Confirm the intended interface, config, executable, and capture capability before launch. Check for an existing Sniffit NG process first; do not create a duplicate capture when terminal state is uncertain.
+- Confirm the intended interface, config, executable, and capture capability before launch (the RPM grants it to members of the `sniffit` group). Check for an existing Sniffit NG process first; do not create a duplicate capture when terminal state is uncertain.
 - Run capture in a user-visible VS Code integrated terminal, in the foreground. Keep that terminal open for the run and use the app's normal `q` exit. Do not use tmux for this workflow.
 - Record the capture PID and baseline before starting samplers. Use unique, date- and PID-stamped output files for every run.
 - Sample process RSS, CPU, I/O, context switches, and related counters with `pidstat`; sample host memory, load, and interface counters with `sar`. Keep the binary `sar` data as well as its text output.

@@ -31,6 +31,7 @@ Version 0.2.6 expands bounded protocol support across IPv6, non-IP Ethernet, rou
 - `sudo` privileges are dropped before capture files are parsed.
 - The RPM restricts the capture programs to the `sniffit` group.
 - Added a fuzzer for the monitor, IPv6 reassembly and decoders.
+- Fixed the package matrix script, which reported success without running its container steps.
 
 ### Recent updates in 0.2.6
 
@@ -77,7 +78,7 @@ These are summaries, not complete protocol decoders. IPv6 foundation support inc
 
 `arpwatch-ng-tui --read-pcap FILE` replays captures, while `arpwatch-ng-tui --interface DEVICE` monitors live ARP until `q`, Ctrl-C or SIGTERM. `--config FILE` is optional; when omitted, the app reads `$XDG_CONFIG_HOME/arpwatch-ng/config` if `XDG_CONFIG_HOME` is absolute, otherwise `~/.config/arpwatch-ng/config`. Set `tui = true` in the config or add `--tui` for the interactive viewer; `--hosts` prints the accumulated host table at stop and cannot be combined with the TUI. Both executables are built, installed and packaged together: the default build produces both, `cmake --build build --target apps` names them explicitly, and the RPM/DEB install both along with `share/arpwatch-ng/arpwatch-ng.conf.example`. Use that file as the configuration template. The configured absolute `log_directory` must already exist, be owned by the current user, and have no group or other permissions. Use a dedicated directory; segment names and their `.owner` markers are reserved for this tool.
 
-Live mode requires `CAP_NET_RAW`. It opens the selected interface and installs its capture filter before dropping capture privileges; packet processing and log creation then run as the invoking user. Capture is non-promiscuous and sees only frames delivered to that interface, not arbitrary switched traffic. The filter handles untagged Ethernet and Linux cooked v1 ARP plus up to two VLAN tags; unsupported or unclassified link frames are not archived as ARP. On stop, libpcap received/drop/interface-drop counters are shown when the platform provides them. Capture and log failures are reported and stop processing.
+Live mode requires `CAP_NET_RAW`. It opens the selected interface and installs its capture filter before dropping capture privileges; packet processing and log creation then run as the invoking user. Capture is non-promiscuous and sees only frames delivered to that interface, not arbitrary switched traffic. The filter handles untagged Ethernet and Linux cooked v1 ARP plus up to two VLAN tags; unsupported or unclassified link frames are not archived as ARP. On stop, libpcap received/drop/interface-drop counters are shown when the platform provides them. Capture and log failures are reported and stop processing. Replay under `sudo` drops to your user after opening the capture file, so `log_directory` must belong to you.
 
 The default configuration records recognizable ARP link frames to pcap and valid Ethernet/IPv4 ARP address claims to JSONL. It skips non-ARP frames and reports link headers that are too incomplete or malformed to identify; such unclassified records cannot be attributed to ARP and are not archived. The summary distinguishes decoded, truncated, malformed and unsupported ARP packets. Logging can be disabled independently, and disabled packet logging means frames are not retained.
 
@@ -164,9 +165,13 @@ To record packets from an offline replay or live interface to a new pcap file, u
 sudo ./build/sniffit-ng --interface lo --write-pcap loopback.pcap
 ```
 
-### Packet Parser Fuzzing
+### Security hardening
 
-With Clang/libFuzzer installed, build the optional Ethernet/SLL parser fuzzer and run a short smoke pass:
+GCC and Clang builds enable PIE and stack protection, plus stack-clash and control-flow protection where the compiler supports them. Linux builds also use full RELRO, immediate binding and a non-executable stack. Optimized builds without sanitizers or fuzzers add `_FORTIFY_SOURCE=3`. `-DSNIFFIT_NG_ENABLE_HARDENING=OFF` turns off the project's hardening flags. CI checks the packaged binaries for PIE, immediate binding, RELRO and a stack canary; it does not check FORTIFY or stack permissions.
+
+### Fuzzing
+
+With Clang/libFuzzer installed, build both fuzzers and run a short smoke pass:
 
 ```sh
 cmake -S . -B build/fuzz -DCMAKE_C_COMPILER=clang \
@@ -176,12 +181,14 @@ cmake --build build/fuzz --target fuzz_packet fuzz_pipeline
 ./build/fuzz/fuzz_pipeline -max_total_time=300 -max_len=4096 -dict=tests/fuzz_pipeline.dict
 ```
 
-The harness tries raw inputs and structured IPv4/IPv6 frames over Ethernet/SLL, including TCP, UDP, ICMP, IGMP, VRRP, extension headers and fragment metadata. Use a persistent corpus and longer runs for sustained fuzzing.
+`fuzz_packet` tries raw inputs and structured IPv4/IPv6 frames over Ethernet/SLL, including TCP, UDP, ICMP, IGMP, VRRP, extension headers and fragment metadata. `fuzz_pipeline` feeds packet sequences through the monitor, IPv6 reassembly, state tracking and decoders, and calls the decoders the application does not yet use directly. CI runs it for 60 seconds. BGP, OSPF and SSH coverage is still low. Use a persistent corpus and longer runs for sustained fuzzing.
+
+### Live capture permissions
 
 Live capture uses non-promiscuous mode by default. Request promiscuous capture explicitly with `--promiscuous`. On Linux, capture can use a protected, root-owned installation with `CAP_NET_RAW` instead of running the whole program as root:
 
 ```sh
-sudo groupadd --system sniffit
+getent group sniffit >/dev/null || sudo groupadd --system sniffit
 sudo usermod -aG sniffit "$USER"   # log in again to take effect
 sudo chgrp sniffit /usr/local/bin/sniffit-ng
 sudo chmod 750 /usr/local/bin/sniffit-ng
@@ -196,7 +203,9 @@ The RPM does this for you; only add yourself to the group:
 sudo usermod -aG sniffit "$USER"   # log in again to take effect
 ```
 
-It installs the capture programs as `root:sniffit`, mode `0750`, with `CAP_NET_RAW`. Users outside the group cannot run them, including for offline replay. The DEB and manual installs set no permissions or capabilities.
+It installs `sniffit-ng`, `sniffit-dns`, `sniffit-lan`, `sniffit-routing`, `sniffit-scancap` and `arpwatch-ng-tui` as `root:sniffit`, mode `0750`, with `CAP_NET_RAW`. Users outside the group cannot run them, including for offline replay. The DEB and manual installs set no permissions or capabilities.
+
+Replaying or inspecting a capture under `sudo` opens the file, then drops to the invoking user before reading any packet, so a root-only capture stays readable. Output files are created as that user. A direct root login has no user to drop to: Sniffit warns and continues. Run offline analysis as a regular user where you can.
 
 Sniffit uses that capability only while opening the capture source, then drops it before processing packets or entering the terminal view. Never set capabilities on a binary that ordinary users can modify. Promiscuous capture may need additional privileges. Only Ethernet and Linux cooked v1 (SLL) are supported currently. In live mode, the title bar shows the selected interface and its IPv4 address when available.
 
@@ -225,7 +234,7 @@ Do not use Sniffit NG or an extension to bypass encryption or access controls. C
 
 A pcap file can contain complete packet contents. `--write-pcap FILE` therefore requires an interactive privacy and authorization acknowledgment. Sniffit creates a new owner-only file and refuses to overwrite an existing file. Live recording starts only after capture privileges have been dropped.
 
-Payload logging is disabled by default. For an offline replay, `--payload-logging` writes validated payload bytes as hexadecimal. Use `--payload-log PATH` to choose a new output file. Sniffit asks for an interactive acknowledgment, creates the file exclusively with owner-only permissions, and fails closed if no terminal is available. Protect the file and delete it according to your retention policy.
+Payload logging is disabled by default. On replay or live capture, `--payload-logging` writes the payload bytes of IPv4 and IPv6 packets on Ethernet and SLL links as hexadecimal. Fragmented datagrams are not reassembled for this log, and some fragments are omitted without being counted. Use `--payload-log PATH` to choose a new output file. Sniffit asks for an interactive acknowledgment, creates the file exclusively with owner-only permissions, and fails closed if no terminal is available. Protect the file and delete it according to your retention policy.
 
 ### Optional ICMP Echo Samples
 
