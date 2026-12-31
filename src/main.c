@@ -1,5 +1,6 @@
 #include "sniffit_ng/capture.h"
 #include "sniffit_ng/config.h"
+#include "sniffit_ng/config_profiles.h"
 #include "sniffit_ng/detection_log.h"
 #include "sniffit_ng/monitor.h"
 #include "sniffit_ng/packet_inspect.h"
@@ -153,6 +154,7 @@ static void print_usage(FILE *stream, const char *program)
     if (SNIFFIT_NG_SCAN_DATABASE) {
         fprintf(stream, "       %s [--read-pcap FILE|--interface DEVICE] --scan-db ABSOLUTE_DIR\n", program);
     }
+    fprintf(stream, "       %s --update-config [--config FILE]\n", program);
     fprintf(stream, "       %s --help | --version\n", program);
     fprintf(stream, "Interactive runs accept --theme NAME: " SN_THEME_NAMES "\n");
 }
@@ -208,6 +210,24 @@ static int inspect_pcap(const char *path)
     return status;
 }
 
+/* False when there is no home directory to hold a default config, or its path is too long. */
+static bool default_config_path(char *path, size_t capacity)
+{
+    const char *base = getenv("XDG_CONFIG_HOME");
+    const char *suffix = "sniffit-ng/config";
+    int written;
+
+    if (base == NULL || base[0] == '\0') {
+        base = getenv("HOME");
+        suffix = ".config/sniffit-ng/config";
+    }
+    if (base == NULL || base[0] == '\0') {
+        return false;
+    }
+    written = snprintf(path, capacity, "%s/%s", base, suffix);
+    return written >= 0 && (size_t)written < capacity;
+}
+
 static bool load_application_config(const char *requested_path,
                                     struct sn_app_config *config,
                                     char *error,
@@ -215,27 +235,11 @@ static bool load_application_config(const char *requested_path,
 {
     char default_path[SN_CONFIG_PATH_CAPACITY];
     const char *config_path = requested_path;
-    const char *base;
 
     sn_config_init(config);
     if (config_path == NULL) {
-        base = getenv("XDG_CONFIG_HOME");
-        if (base != NULL && base[0] != '\0') {
-            if (snprintf(default_path, sizeof(default_path),
-                         "%s/sniffit-ng/config", base) >= (int)sizeof(default_path)) {
-                (void)snprintf(error, error_capacity, "default config path is too long");
-                return false;
-            }
-        } else {
-            base = getenv("HOME");
-            if (base == NULL || base[0] == '\0') {
-                return true;
-            }
-            if (snprintf(default_path, sizeof(default_path),
-                         "%s/.config/sniffit-ng/config", base) >= (int)sizeof(default_path)) {
-                (void)snprintf(error, error_capacity, "default config path is too long");
-                return false;
-            }
+        if (!default_config_path(default_path, sizeof(default_path))) {
+            return true;
         }
         config_path = default_path;
         if (access(config_path, F_OK) != 0) {
@@ -680,6 +684,9 @@ int main(int argc, char **argv)
     bool payload_inspection_requested = false;
     bool payload_inspection_enabled;
     bool promiscuous = false;
+    bool update_config = false;
+    char default_path[SN_CONFIG_PATH_CAPACITY];
+    const char *effective_config_path;
     struct sn_app_config config;
     struct scan_request scan = {0};
     char config_error[256] = {0};
@@ -703,6 +710,8 @@ int main(int argc, char **argv)
             interface_name = argv[++index];
         } else if (strcmp(argv[index], "--promiscuous") == 0) {
             promiscuous = true;
+        } else if (strcmp(argv[index], "--update-config") == 0 && !update_config) {
+            update_config = true;
         } else if (strcmp(argv[index], "--payload-logging") == 0) {
             payload_logging_enabled = true;
         } else if (strcmp(argv[index], "--write-pcap") == 0 && index + 1 < argc &&
@@ -728,6 +737,22 @@ int main(int argc, char **argv)
         }
     }
 
+    if (update_config) {
+        if (argc != (config_path != NULL ? 4 : 2)) {
+            print_usage(stderr, argv[0]);
+            return 2;
+        }
+        if (config_path == NULL) {
+            if (!default_config_path(default_path, sizeof(default_path))) {
+                fprintf(stderr, "%s: no home directory for a config file\n", argv[0]);
+                return 1;
+            }
+            config_path = default_path;
+        }
+        return sn_config_update(config_path, &sn_sniffit_config_profile,
+                                isatty(STDIN_FILENO) ? stdin : NULL, stderr) ? 0 : 1;
+    }
+
     if (inspect_pcap_path != NULL) {
         if (pcap_path != NULL || interface_name != NULL || promiscuous ||
             payload_logging_enabled || payload_inspection_requested ||
@@ -745,9 +770,16 @@ int main(int argc, char **argv)
         print_usage(stderr, argv[0]);
         return 2;
     }
+    effective_config_path = config_path;
+    if (effective_config_path == NULL &&
+        default_config_path(default_path, sizeof(default_path))) {
+        effective_config_path = default_path;
+    }
+    sn_config_prepare(effective_config_path, config_path == NULL, &sn_sniffit_config_profile);
     if (!load_application_config(config_path, &config,
                                  config_error, sizeof(config_error))) {
         fprintf(stderr, "sniffit-ng: invalid configuration: %s\n", config_error);
+        fprintf(stderr, "Run %s --update-config to repair it.\n", argv[0]);
         return 2;
     }
     if (theme_name == NULL && config.theme[0] != '\0') {

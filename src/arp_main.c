@@ -2,6 +2,7 @@
 
 #include "sniffit_ng/arp_replay.h"
 #include "sniffit_ng/capture.h"
+#include "sniffit_ng/config_profiles.h"
 #include "sniffit_ng/privilege.h"
 #include "sniffit_ng/network_info.h"
 #include "sniffit_ng/theme.h"
@@ -17,6 +18,7 @@
 #include "sniffit_ng/arp_ui.h"
 
 #define USAGE "Usage: arpwatch-ng-tui (--read-pcap FILE | --interface DEVICE) [--config FILE] [--hosts | --tui] [--theme NAME]\n" \
+              "       arpwatch-ng-tui --update-config [--config FILE]\n" \
               "Themes: " SN_THEME_NAMES "\n" \
               "Default config: $XDG_CONFIG_HOME/arpwatch-ng/config or ~/.config/arpwatch-ng/config"
 #define LIVE_CAPTURE_BATCH_CAPACITY 64U
@@ -298,6 +300,7 @@ int main(int argc, char **argv)
     char default_config_path[DEFAULT_CONFIG_PATH_CAPACITY];
     bool show_hosts = false;
     bool use_tui = false;
+    bool update_config = false;
     struct sn_arp_config config;
     struct sn_arp_replay_stats stats;
     char error[DEFAULT_CONFIG_PATH_CAPACITY + 128U] = {0};
@@ -317,6 +320,8 @@ int main(int argc, char **argv)
             config_path = argv[++index];
         } else if (strcmp(argv[index], "--theme") == 0 && index + 1 < argc && theme_name == NULL) {
             theme_name = argv[++index];
+        } else if (strcmp(argv[index], "--update-config") == 0 && !update_config) {
+            update_config = true;
         } else if (strcmp(argv[index], "--hosts") == 0 && !show_hosts) {
             show_hosts = true;
         } else if (strcmp(argv[index], "--tui") == 0 && !use_tui) {
@@ -326,6 +331,22 @@ int main(int argc, char **argv)
             return 2;
         }
     }
+    if (update_config) {
+        if (argc != (config_path != NULL ? 4 : 2)) {
+            fputs(USAGE "\n", stderr);
+            return 2;
+        }
+        if (config_path == NULL) {
+            if (!resolve_default_config_path(default_config_path, sizeof(default_config_path),
+                                             error, sizeof(error))) {
+                fprintf(stderr, "ARP configuration failed: %s\n", error);
+                return 1;
+            }
+            config_path = default_config_path;
+        }
+        return sn_config_update(config_path, &sn_arp_config_profile,
+                                isatty(STDIN_FILENO) ? stdin : NULL, stderr) ? 0 : 1;
+    }
     if ((pcap_path == NULL) == (interface_name == NULL) || (show_hosts && use_tui)) {
         fputs(USAGE "\n", stderr);
         return 2;
@@ -334,6 +355,8 @@ int main(int argc, char **argv)
         fputs("--tui needs an interactive terminal\n", stderr);
         return 2;
     }
+    bool default_config = config_path == NULL;
+
     if (config_path == NULL) {
         if (!resolve_default_config_path(default_config_path, sizeof(default_config_path),
                                          error, sizeof(error))) {
@@ -342,8 +365,10 @@ int main(int argc, char **argv)
         }
         config_path = default_config_path;
     }
+    sn_config_prepare(config_path, default_config, &sn_arp_config_profile);
     if (!sn_arp_config_load(config_path, &config, error, sizeof(error))) {
         fprintf(stderr, "ARP configuration failed: %s\n", error);
+        fputs("Run arpwatch-ng-tui --update-config to repair it.\n", stderr);
         return 1;
     }
     use_tui = use_tui || config.tui;

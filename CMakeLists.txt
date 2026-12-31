@@ -236,13 +236,31 @@ set(SNIFFIT_NG_FRONTEND_LIBRARIES
     sniffit_network_info sniffit_config sniffit_inspect sniffit_detection_log
 )
 
+add_library(sniffit_config_update STATIC src/config_update.c)
+target_include_directories(sniffit_config_update PUBLIC include)
+
+# The programs carry their example config so they can create and update files.
+include(CMake/EmbedText.cmake)
+set(SNIFFIT_GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
+sniffit_embed_text(${CMAKE_CURRENT_SOURCE_DIR}/sniffit-ng.conf.example sn_config_template
+    ${SNIFFIT_GENERATED_DIR}/sniffit_config_template.h)
+sniffit_embed_text(${CMAKE_CURRENT_SOURCE_DIR}/arpwatch-ng.conf.example arpwatch_config_template
+    ${SNIFFIT_GENERATED_DIR}/arpwatch_config_template.h)
+
+add_library(sniffit_config_profile STATIC src/config_profile.c)
+target_include_directories(sniffit_config_profile PRIVATE ${SNIFFIT_GENERATED_DIR})
+target_link_libraries(sniffit_config_profile PUBLIC sniffit_config_update sniffit_config)
+add_library(sniffit_arp_config_profile STATIC src/arp_config_profile.c)
+target_include_directories(sniffit_arp_config_profile PRIVATE ${SNIFFIT_GENERATED_DIR})
+target_link_libraries(sniffit_arp_config_profile PUBLIC sniffit_config_update sniffit_arp)
+
 function(add_sniffit_ng_frontend target profile)
     add_executable(${target} src/main.c)
     target_compile_definitions(${target} PRIVATE
         SNIFFIT_NG_VERSION="${PROJECT_VERSION}"
         SNIFFIT_NG_SERVICE_PROFILE=${profile}
     )
-    target_link_libraries(${target} PRIVATE ${SNIFFIT_NG_FRONTEND_LIBRARIES})
+    target_link_libraries(${target} PRIVATE ${SNIFFIT_NG_FRONTEND_LIBRARIES} sniffit_config_profile)
 endfunction()
 
 add_sniffit_ng_frontend(sniffit-ng SN_UI_SERVICE_GENERAL)
@@ -255,7 +273,7 @@ target_link_libraries(sniffit-scancap PRIVATE sniffit_scan_db)
 
 add_executable(arpwatch-ng-tui src/arp_main.c)
 target_link_libraries(arpwatch-ng-tui PRIVATE
-    sniffit_arp_ui sniffit_privilege sniffit_network_info
+    sniffit_arp_ui sniffit_privilege sniffit_network_info sniffit_arp_config_profile
 )
 
 # Both applications are part of the default build; this target names them explicitly.
@@ -500,6 +518,11 @@ if(BUILD_TESTING)
     add_executable(test_theme tests/test_theme.c)
     target_link_libraries(test_theme PRIVATE sniffit_theme)
     add_test(NAME theme COMMAND test_theme)
+    find_library(ARP_UTIL_LIBRARY util)
+    add_executable(test_config_update tests/test_config_update.c)
+    target_link_libraries(test_config_update PRIVATE
+        sniffit_config_profile sniffit_arp_config_profile ${ARP_UTIL_LIBRARY})
+    add_test(NAME config_update COMMAND test_config_update)
     add_test(NAME cli_inspection_requires_ack
         COMMAND sniffit-ng --read-pcap /dev/null --inspect-payloads)
     set_tests_properties(cli_inspection_requires_ack PROPERTIES WILL_FAIL TRUE)
