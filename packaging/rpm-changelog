@@ -1,3 +1,7 @@
+* Thu Dec 31 2026 Sonik Bhoom - 0.2.6.4-1
+- Add the simple, cool, neo and unicorn UI themes.
+- Choose a theme with --theme or the theme config key.
+
 * Thu Dec 31 2026 Sonik Bhoom - 0.2.6.3-1
 - Keep the filter, focus and reset keys working while details are open.
 - Close details only with Enter, q or Esc; q or Esc on the list quits.
