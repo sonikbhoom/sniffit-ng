@@ -484,6 +484,23 @@ static void strip_raw_rows(struct sn_scan_db *db, const char *name)
     (void)sqlite3_close(old);
 }
 
+static bool unlink_day_sidecar(struct sn_scan_db *db,
+                               int directory_fd,
+                               const char *day_name,
+                               const char *suffix)
+{
+    size_t capacity = strlen(day_name) + strlen(suffix) + 1U;
+    char *sidecar = malloc(capacity);
+
+    if (sidecar == NULL) {
+        return fail(db, "out of memory pruning scan database sidecars");
+    }
+    (void)snprintf(sidecar, capacity, "%s%s", day_name, suffix);
+    (void)unlinkat(directory_fd, sidecar, 0);
+    free(sidecar);
+    return true;
+}
+
 static bool prune(struct sn_scan_db *db)
 {
     long long keep_from_day = db->current_day - (long long)db->options.retention_days + 1LL;
@@ -532,13 +549,12 @@ static bool prune(struct sn_scan_db *db)
             continue;
         }
         if (day < keep_from_day) {
-            char sidecar[DAY_FILE_NAME_LENGTH + 8U];
-
             (void)unlinkat(db->directory_fd, entry->d_name, 0);
-            (void)snprintf(sidecar, sizeof(sidecar), "%s-wal", entry->d_name);
-            (void)unlinkat(db->directory_fd, sidecar, 0);
-            (void)snprintf(sidecar, sizeof(sidecar), "%s-shm", entry->d_name);
-            (void)unlinkat(db->directory_fd, sidecar, 0);
+            if (!unlink_day_sidecar(db, db->directory_fd, entry->d_name, "-wal") ||
+                !unlink_day_sidecar(db, db->directory_fd, entry->d_name, "-shm")) {
+                (void)closedir(directory);
+                return false;
+            }
         } else if (day < raw_from_day) {
             strip_raw_rows(db, entry->d_name);
         }

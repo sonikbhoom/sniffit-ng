@@ -191,8 +191,22 @@ static void test_retention(const char *directory)
     assert(query_int(path, "SELECT value FROM meta WHERE key = 'raw_pruned'") == 1);
     assert(query_int(path, "SELECT count(*) FROM source_daily") == 3);
 
+    day_path(path, sizeof(path), directory, 1L);
+    assert(snprintf(index_path, sizeof(index_path), "%s-wal", path) > 0);
+    FILE *sidecar = fopen(index_path, "wb");
+    assert(sidecar != NULL);
+    assert(fclose(sidecar) == 0);
+    assert(snprintf(index_path, sizeof(index_path), "%s-shm", path) > 0);
+    sidecar = fopen(index_path, "wb");
+    assert(sidecar != NULL);
+    assert(fclose(sidecar) == 0);
+
     observe_syn(db, scanner, 52U, 1024U, 22U, base_day_seconds + 31L * DAY);
     assert(sn_scan_db_close(db));
+    assert(snprintf(index_path, sizeof(index_path), "%s-wal", path) > 0);
+    assert(access(index_path, F_OK) != 0);
+    assert(snprintf(index_path, sizeof(index_path), "%s-shm", path) > 0);
+    assert(access(index_path, F_OK) != 0);
     assert(access(path, F_OK) != 0);
     day_path(path, sizeof(path), directory, 1L);
     assert(access(path, F_OK) != 0);
