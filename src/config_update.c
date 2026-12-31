@@ -344,8 +344,17 @@ static bool write_all(int fd, const char *data, size_t length)
     return true;
 }
 
+/* Keeps the previous file's group, which differs under sg; drops group access if it cannot. */
+static bool set_access(int fd, mode_t mode, gid_t group)
+{
+    if (group != (gid_t)-1 && fchown(fd, (uid_t)-1, group) != 0) {
+        mode &= (mode_t)~0070;
+    }
+    return fchmod(fd, mode) == 0;
+}
+
 /* Writes a temporary file beside path and renames it over path. */
-static bool replace_file(const char *path, const char *data, mode_t mode)
+static bool replace_file(const char *path, const char *data, mode_t mode, gid_t group)
 {
     char temporary[PATH_CAPACITY];
     int written = snprintf(temporary, sizeof(temporary), "%s.XXXXXX", path);
@@ -355,7 +364,7 @@ static bool replace_file(const char *path, const char *data, mode_t mode)
     if (written < 0 || (size_t)written >= sizeof(temporary) || (fd = mkstemp(temporary)) < 0) {
         return false;
     }
-    complete = write_all(fd, data, strlen(data)) && fchmod(fd, mode) == 0 && fsync(fd) == 0;
+    complete = write_all(fd, data, strlen(data)) && set_access(fd, mode, group) && fsync(fd) == 0;
     complete = close(fd) == 0 && complete;
     if (complete && rename(temporary, path) == 0) {
         return true;
@@ -364,7 +373,7 @@ static bool replace_file(const char *path, const char *data, mode_t mode)
     return false;
 }
 
-static bool save_backup(const char *path, const char *data, mode_t mode,
+static bool save_backup(const char *path, const char *data, mode_t mode, gid_t group,
                         char backup[PATH_CAPACITY])
 {
     for (int number = 0; number < 100; ++number) {
@@ -383,7 +392,8 @@ static bool save_backup(const char *path, const char *data, mode_t mode,
             }
             return false;
         }
-        complete = write_all(fd, data, strlen(data)) && fsync(fd) == 0;
+        complete = write_all(fd, data, strlen(data)) && set_access(fd, mode, group) &&
+                   fsync(fd) == 0;
         return close(fd) == 0 && complete;
     }
     return false;
@@ -500,8 +510,30 @@ static bool accept_settings(const struct sn_config_profile *profile, struct old_
     return candidate_loads(profile, old, fallback, scratch, output, error, error_capacity);
 }
 
+/* Stores a "key = value" request over any value the file already has. */
+static bool assign(const char *assignment, struct old_config *old)
+{
+    struct setting requested = {0};
+    bool commented;
+    size_t index = 0U;
+
+    if (!parse_setting(assignment, &commented, requested.key, &requested.value) || commented) {
+        return false;
+    }
+    requested.line = assignment;
+    while (index < old->count && strcmp(old->settings[index].key, requested.key) != 0) {
+        ++index;
+    }
+    if (index == SETTING_LIMIT) {
+        return false;
+    }
+    old->settings[index] = requested;
+    old->count += index == old->count ? 1U : 0U;
+    return true;
+}
+
 bool sn_config_update(const char *path, const struct sn_config_profile *profile,
-                      FILE *answers, FILE *report)
+                      const char *assignment, FILE *answers, FILE *report)
 {
     char target[PATH_CAPACITY];
     char directory[PATH_CAPACITY];
@@ -516,6 +548,7 @@ bool sn_config_update(const char *path, const struct sn_config_profile *profile,
     char *resolved;
     const char *fallback = "";
     mode_t mode = 0600;
+    gid_t group = (gid_t)-1;
     bool exists;
     bool success = false;
     size_t kept = 0U;
@@ -528,7 +561,8 @@ bool sn_config_update(const char *path, const struct sn_config_profile *profile,
     {
         char names[KEY_CAPACITY];
 
-        if (access(path, F_OK) == 0 && profile->loads(path, error, sizeof(error)) &&
+        if (assignment == NULL && access(path, F_OK) == 0 &&
+            profile->loads(path, error, sizeof(error)) &&
             sn_config_missing_options(path, profile, names, sizeof(names)) == 0U) {
             (void)fprintf(report, "%s is up to date.\n", path);
             return true;
@@ -557,12 +591,14 @@ bool sn_config_update(const char *path, const struct sn_config_profile *profile,
     old = calloc(1U, sizeof(*old));
     if (exists) {
         mode = info.st_mode & 0777;
+        group = info.st_gid;
         original = read_text(target);
     } else {
         original = strdup(profile->new_file_settings);
     }
     data = original != NULL ? strdup(original) : NULL;
-    if (old == NULL || data == NULL || !parse_old(data, profile, old)) {
+    if (old == NULL || data == NULL || !parse_old(data, profile, old) ||
+        (assignment != NULL && !assign(assignment, old))) {
         (void)fprintf(report, "%s: not updated; the file is unreadable or too large\n", path);
         goto done;
     }
@@ -592,8 +628,8 @@ bool sn_config_update(const char *path, const struct sn_config_profile *profile,
         success = false;
         goto done;
     }
-    success = (!exists || save_backup(target, original, mode, backup)) &&
-              replace_file(target, output.data, mode);
+    success = (!exists || save_backup(target, original, mode, group, backup)) &&
+              replace_file(target, output.data, mode, group);
     if (!success) {
         (void)fprintf(report, "%s: not updated; writing failed\n", path);
         goto done;
@@ -709,7 +745,7 @@ void sn_config_prepare(const char *path, bool is_default_path,
     }
     if (access(path, F_OK) != 0) {
         if (errno == ENOENT && is_default_path) {
-            (void)sn_config_update(path, profile, stdin, stderr);
+            (void)sn_config_update(path, profile, NULL, stdin, stderr);
         }
         return;
     }
@@ -717,7 +753,7 @@ void sn_config_prepare(const char *path, bool is_default_path,
         (void)fprintf(stderr, "%s does not load: %s\n", path, error);
         if (confirm(stdin, stderr,
                     "Update it from the current example? A backup is kept.")) {
-            (void)sn_config_update(path, profile, stdin, stderr);
+            (void)sn_config_update(path, profile, NULL, stdin, stderr);
         }
         return;
     }

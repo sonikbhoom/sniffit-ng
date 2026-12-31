@@ -151,7 +151,7 @@ sniffit-ng --update-config
 arpwatch-ng-tui --update-config
 ```
 
-Add `--config FILE` for a file in another place. The program rebuilds the file from its current example and copies your settings into it. The previous file, including your own comments, is kept as `config.bak`. Settings it cannot use are listed and left commented out. A missing file is created.
+Add `--config FILE` for a file in another place, or `--theme NAME` to save that theme in the file. The program rebuilds the file from its current example and copies your settings into it. The previous file, including your own comments, is kept as `config.bak`. Settings it cannot use are listed and left commented out. A missing file is created.
 
 At startup in a terminal, the programs also:
 
