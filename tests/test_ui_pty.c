@@ -834,10 +834,12 @@ static void test_scancap_cli_replay(void)
     if (child == 0) {
         (void)setenv("TERM", "xterm-256color", 1);
         execl(SCANCAP_CLI_PATH, SCANCAP_CLI_PATH, "--read-pcap", pcap_path,
-              "--config", config_path, "--scan-db", directory, (char *)NULL);
+              "--config", config_path, "--scan-db", directory, "--theme", "unicorn",
+              (char *)NULL);
         _exit(127);
     }
     assert(read_until(master_fd, output, sizeof(output), &output_length, "q quit", 3000));
+    assert(strstr(output, "48;5;53") != NULL);
     assert(strstr(output, "recorded=1 ") != NULL);
     assert(strstr(output, "scan / trace") != NULL);
     assert(strstr(output, "198.51.100.7") != NULL);

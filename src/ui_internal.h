@@ -31,7 +31,6 @@ struct ui_detail_context {
     int history_top;
 };
 
-bool sn_ui_init_colors(void);
 uint64_t sn_ui_monotonic_time_ns(void);
 size_t sn_ui_collect_flows(struct sn_monitor *monitor,
                            const struct sn_ui_flow_filter *filter,

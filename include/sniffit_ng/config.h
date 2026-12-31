@@ -30,8 +30,11 @@ struct sn_ui_priority_port {
 #define SN_CONFIG_SCAN_FULL_DECODE_ACK_COMMENT SN_CONFIG_DECODE_ACK_COMMENT
 #define SN_CONFIG_CVE_2026_142748_ACK_COMMENT SN_CONFIG_DECODE_ACK_COMMENT
 
+#define SN_CONFIG_THEME_CAPACITY 16U
+
 struct sn_app_config {
     unsigned int startup_delay_ms;
+    char theme[SN_CONFIG_THEME_CAPACITY];
     bool startup_wait_for_space;
     bool inspect_payloads;
     bool decode_acknowledged;

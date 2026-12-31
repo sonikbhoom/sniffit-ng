@@ -61,6 +61,35 @@ Version 0.2.6 expands bounded protocol support across IPv6, non-IP Ethernet, rou
 - The 0.1.7 release includes the standalone `sniffit-scancap` SQLite frontend and brings together the IPv4 monitor, ARP observer, focused service profiles, and offline analysis tools on `main`.
 - Test-owned large flow and monitor fixtures are heap-backed or static-backed in ASan/UBSan builds so the focused suites exercise behavior instead of overflowing the test stack.
 
+## Themes
+
+Four built-in themes change colours and borders. They change nothing else: layout, keys and markers stay the same.
+
+| Theme | Look |
+|---|---|
+| `simple` | The default. Your terminal's own background with plain lines. |
+| `cool` | Light background, soft blues and solid block borders. |
+| `neo` | Green on black; local addresses are bright and bold. |
+| `unicorn` | Pink, light blue, white and yellow on plum. |
+
+Choose one for a single run with `--theme neo`, or set `theme = neo` in the config file of `sniffit-ng` or `arpwatch-ng-tui`. `--theme` overrides the config. Themes look best on a 256-colour terminal; 8-colour terminals get a close substitute, and terminals without colour are unaffected.
+
+The images below show the programs running on made-up traffic with documentation addresses. Your terminal's font and palette will differ.
+
+### Connection list
+
+![The connection list in the simple, cool, neo and unicorn themes](examples/theme-list-redacted.png)
+
+### Connection details
+
+![The connection details view in the simple, cool, neo and unicorn themes](examples/theme-details-redacted.png)
+
+### ARP viewer
+
+![The ARP viewer with a host panel in the simple, cool, neo and unicorn themes](examples/theme-arp-redacted.png)
+
+To add a theme, add one entry to the table in `src/theme.c` and its name to `SN_THEME_NAMES` in `include/sniffit_ng/theme.h`.
+
 ## Screenshots
 
 ![Sniffit NG live connection monitor with addresses redacted](examples/main-redacted.png)

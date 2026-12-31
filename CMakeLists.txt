@@ -169,9 +169,13 @@ add_library(sniffit_arp STATIC
 target_include_directories(sniffit_arp PUBLIC include)
 target_link_libraries(sniffit_arp PUBLIC sniffit_decode sniffit_capture sniffit_pcap_writer sniffit_privilege)
 
+add_library(sniffit_theme STATIC src/theme.c)
+target_include_directories(sniffit_theme PUBLIC include)
+target_link_libraries(sniffit_theme PUBLIC PkgConfig::NCURSESW)
+
 add_library(sniffit_arp_ui STATIC src/arp_ui.c)
 target_include_directories(sniffit_arp_ui PUBLIC include)
-target_link_libraries(sniffit_arp_ui PUBLIC sniffit_arp PkgConfig::NCURSESW)
+target_link_libraries(sniffit_arp_ui PUBLIC sniffit_arp sniffit_theme PkgConfig::NCURSESW)
 
 add_library(sniffit_stp_state STATIC src/stp_state.c)
 add_library(sniffit_lacp_state STATIC src/lacp_state.c)
@@ -225,7 +229,7 @@ add_library(sniffit_ui STATIC
     src/ui_startup.c)
 target_include_directories(sniffit_ui PUBLIC include)
 target_sources(sniffit_ui PRIVATE src/ui_window.c src/icmp_payload_view.c)
-target_link_libraries(sniffit_ui PUBLIC sniffit_monitor sniffit_config sniffit_scan PkgConfig::NCURSESW)
+target_link_libraries(sniffit_ui PUBLIC sniffit_monitor sniffit_config sniffit_scan sniffit_theme PkgConfig::NCURSESW)
 
 set(SNIFFIT_NG_FRONTEND_LIBRARIES
     sniffit_ui sniffit_payload_log sniffit_priority_log sniffit_pcap_writer sniffit_privilege
@@ -491,6 +495,11 @@ if(BUILD_TESTING)
 
     add_test(NAME cli_help COMMAND sniffit-ng --help)
     add_test(NAME cli_version COMMAND sniffit-ng --version)
+    add_test(NAME cli_unknown_theme COMMAND sniffit-ng --read-pcap none.pcap --theme none)
+    set_tests_properties(cli_unknown_theme PROPERTIES PASS_REGULAR_EXPRESSION "unknown theme")
+    add_executable(test_theme tests/test_theme.c)
+    target_link_libraries(test_theme PRIVATE sniffit_theme)
+    add_test(NAME theme COMMAND test_theme)
     add_test(NAME cli_inspection_requires_ack
         COMMAND sniffit-ng --read-pcap /dev/null --inspect-payloads)
     set_tests_properties(cli_inspection_requires_ack PROPERTIES WILL_FAIL TRUE)

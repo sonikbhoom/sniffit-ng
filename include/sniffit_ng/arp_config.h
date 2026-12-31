@@ -5,9 +5,11 @@
 #include "sniffit_ng/arp_rotation.h"
 
 #define SN_ARP_LOG_DIRECTORY_CAPACITY 512U
+#define SN_ARP_THEME_CAPACITY 16U
 
 struct sn_arp_config {
     char log_directory[SN_ARP_LOG_DIRECTORY_CAPACITY];
+    char theme[SN_ARP_THEME_CAPACITY];
     bool tui;
     struct sn_arp_rotation_config rotation;
     struct sn_arp_analysis_config analysis;
