@@ -1,4 +1,6 @@
 # Sniffit NG runtime options.
+# Colours and borders: simple (default), cool, neo or unicorn.
+# theme = simple
 # Startup checklist duration in milliseconds (0-60000, default 4000).
 # Zero suppresses the checklist unless startup_wait_for_space is true.
 startup_delay_ms = 4000

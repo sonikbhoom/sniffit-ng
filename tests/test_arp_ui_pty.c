@@ -318,7 +318,7 @@ int main(void)
     pcap_close(dead);
     write_text(config_path,
                "packet_logging = false\naddress_logging = false\n"
-               "local_network = 192.168.1.0/24\ntui = true\n");
+               "local_network = 192.168.1.0/24\ntui = true\ntheme = neo\n");
     for (int page = 0; page < 20; ++page) {
         strcat(pages, KEY_PGDN);
     }
@@ -335,6 +335,7 @@ int main(void)
 
     /* Main view: swept host first, no panel, statistics hidden. */
     screen_after(master_fd, NULL, output, sizeof(output), &length);
+    assert(strstr(output, "48;5;16") != NULL);
     assert(strstr(output, "HOST") != NULL && strstr(output, "alerting 1") != NULL);
     assert(strstr(output, "192.168.1.9") != NULL && strstr(output, "sweep") != NULL);
         assert(strstr(output, "VENDOR") != NULL && strstr(output, "REQS") != NULL &&

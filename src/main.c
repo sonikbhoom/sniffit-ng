@@ -8,6 +8,7 @@
 #include "sniffit_ng/priority_log.h"
 #include "sniffit_ng/privilege.h"
 #include "sniffit_ng/scan_db.h"
+#include "sniffit_ng/theme.h"
 #include "sniffit_ng/ui.h"
 #include "sniffit_ng/ui_startup.h"
 
@@ -153,6 +154,7 @@ static void print_usage(FILE *stream, const char *program)
         fprintf(stream, "       %s [--read-pcap FILE|--interface DEVICE] --scan-db ABSOLUTE_DIR\n", program);
     }
     fprintf(stream, "       %s --help | --version\n", program);
+    fprintf(stream, "Interactive runs accept --theme NAME: " SN_THEME_NAMES "\n");
 }
 
 static bool drop_privileges_for_offline(void)
@@ -673,6 +675,7 @@ int main(int argc, char **argv)
     const char *payload_log_path = NULL;
     const char *config_path = NULL;
     const char *scan_db_path = NULL;
+    const char *theme_name = NULL;
     bool payload_logging_enabled = false;
     bool payload_inspection_requested = false;
     bool payload_inspection_enabled;
@@ -710,6 +713,9 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[index], "--config") == 0 && index + 1 < argc &&
                    config_path == NULL) {
             config_path = argv[++index];
+        } else if (strcmp(argv[index], "--theme") == 0 && index + 1 < argc &&
+                   theme_name == NULL) {
+            theme_name = argv[++index];
         } else if (strcmp(argv[index], "--payload-log") == 0 && index + 1 < argc &&
                    payload_log_path == NULL) {
             payload_log_path = argv[++index];
@@ -726,7 +732,7 @@ int main(int argc, char **argv)
         if (pcap_path != NULL || interface_name != NULL || promiscuous ||
             payload_logging_enabled || payload_inspection_requested ||
             pcap_output_path != NULL || payload_log_path != NULL ||
-            config_path != NULL || scan_db_path != NULL) {
+            config_path != NULL || scan_db_path != NULL || theme_name != NULL) {
             print_usage(stderr, argv[0]);
             return 2;
         }
@@ -744,6 +750,14 @@ int main(int argc, char **argv)
         fprintf(stderr, "sniffit-ng: invalid configuration: %s\n", config_error);
         return 2;
     }
+    if (theme_name == NULL && config.theme[0] != '\0') {
+        theme_name = config.theme;
+    }
+    if (theme_name != NULL && sn_theme_find(theme_name) == NULL) {
+        fprintf(stderr, "%s: unknown theme; choose " SN_THEME_NAMES "\n", argv[0]);
+        return 2;
+    }
+    sn_theme_select(sn_theme_find(theme_name));
     payload_inspection_enabled = config.inspect_payloads || payload_inspection_requested;
     if (payload_inspection_enabled && !config.decode_acknowledged) {
         fprintf(stderr,

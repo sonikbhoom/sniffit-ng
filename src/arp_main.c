@@ -4,6 +4,7 @@
 #include "sniffit_ng/capture.h"
 #include "sniffit_ng/privilege.h"
 #include "sniffit_ng/network_info.h"
+#include "sniffit_ng/theme.h"
 
 #include <arpa/inet.h>
 #include <inttypes.h>
@@ -15,7 +16,8 @@
 
 #include "sniffit_ng/arp_ui.h"
 
-#define USAGE "Usage: arpwatch-ng-tui (--read-pcap FILE | --interface DEVICE) [--config FILE] [--hosts | --tui]\n" \
+#define USAGE "Usage: arpwatch-ng-tui (--read-pcap FILE | --interface DEVICE) [--config FILE] [--hosts | --tui] [--theme NAME]\n" \
+              "Themes: " SN_THEME_NAMES "\n" \
               "Default config: $XDG_CONFIG_HOME/arpwatch-ng/config or ~/.config/arpwatch-ng/config"
 #define LIVE_CAPTURE_BATCH_CAPACITY 64U
 #define DEFAULT_CONFIG_PATH_CAPACITY 4096U
@@ -292,6 +294,7 @@ int main(int argc, char **argv)
     const char *pcap_path = NULL;
     const char *interface_name = NULL;
     const char *config_path = NULL;
+    const char *theme_name = NULL;
     char default_config_path[DEFAULT_CONFIG_PATH_CAPACITY];
     bool show_hosts = false;
     bool use_tui = false;
@@ -312,6 +315,8 @@ int main(int argc, char **argv)
             interface_name = argv[++index];
         } else if (strcmp(argv[index], "--config") == 0 && index + 1 < argc && config_path == NULL) {
             config_path = argv[++index];
+        } else if (strcmp(argv[index], "--theme") == 0 && index + 1 < argc && theme_name == NULL) {
+            theme_name = argv[++index];
         } else if (strcmp(argv[index], "--hosts") == 0 && !show_hosts) {
             show_hosts = true;
         } else if (strcmp(argv[index], "--tui") == 0 && !use_tui) {
@@ -342,6 +347,14 @@ int main(int argc, char **argv)
         return 1;
     }
     use_tui = use_tui || config.tui;
+    if (theme_name == NULL && config.theme[0] != '\0') {
+        theme_name = config.theme;
+    }
+    if (theme_name != NULL && sn_theme_find(theme_name) == NULL) {
+        fputs("unknown theme; choose " SN_THEME_NAMES "\n", stderr);
+        return 2;
+    }
+    sn_theme_select(sn_theme_find(theme_name));
     if (show_hosts && use_tui) {
         fputs(USAGE "\n", stderr);
         return 2;

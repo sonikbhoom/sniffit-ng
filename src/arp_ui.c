@@ -1,16 +1,13 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "sniffit_ng/arp_ui.h"
+#include "sniffit_ng/theme.h"
 
 #include <curses.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 
-#define COLOR_ALERT 1
-#define COLOR_BASELINE 2
-#define COLOR_LOCAL 3
-#define COLOR_SCANNER 4
 #define PANEL_MIN_TIMELINE_ROWS 3
 #define CTRL_L 12
 #define ESCAPE_KEY 27
@@ -50,6 +47,16 @@ static void put_line(WINDOW *window, int row, int column, int width, const char 
     (void)wattrset(window, A_NORMAL);
 }
 
+/* A full-row line: title, column header, footer or highlighted row. */
+static void put_bar(WINDOW *window, int row, const char *text, attr_t attributes)
+{
+    put_line(window, row, 0, COLS, text, attributes);
+    /* Text that filled the row has already moved the cursor on. */
+    if (getcury(window) == row) {
+        sn_theme_end_line(window, attributes);
+    }
+}
+
 static attr_t host_attributes(const struct view *view, const struct sn_arp_host *host)
 {
     attr_t attributes = A_NORMAL;
@@ -59,19 +66,19 @@ static attr_t host_attributes(const struct view *view, const struct sn_arp_host 
             unsigned int scanner_alerts = SN_ARP_ALERT_TALKATIVE |
                                           SN_ARP_ALERT_RANGE_POLLER |
                                           SN_ARP_ALERT_SWEEP;
-            int color = host->baseline ? COLOR_BASELINE : COLOR_ALERT;
+            enum sn_theme_role role = host->baseline ? SN_ROLE_BASELINE : SN_ROLE_PRIORITY;
 
             if ((host->alerts & SN_ARP_ALERT_MAC_CHANGE) != 0U) {
-                color = COLOR_ALERT;
+                role = SN_ROLE_PRIORITY;
             } else if ((host->alerts & scanner_alerts) != 0U) {
-                color = COLOR_SCANNER;
+                role = SN_ROLE_SCANNER;
             }
-            attributes = (attr_t)COLOR_PAIR(color);
+            attributes = sn_theme_attr(role);
         }
         attributes |= host->baseline ? A_DIM : A_BOLD;
     } else if (view->colors && view->totals->local_ipv4_known &&
                memcmp(host->ip, view->totals->local_ipv4, sizeof(host->ip)) == 0) {
-        attributes = (attr_t)COLOR_PAIR(COLOR_LOCAL);
+        attributes = sn_theme_attr(SN_ROLE_HOST_LOCAL);
     }
     return attributes;
 }
@@ -108,37 +115,42 @@ static void draw_background(const struct view *view, const struct sn_arp_view_la
                    "  hosts %zu  alerting %zu",
                    view->totals->source != NULL ? view->totals->source : "-",
                    view->totals->arp_packets, view->host_count, alerting);
-    put_line(stdscr, 0, 0, COLS, text, A_BOLD);
+    put_bar(stdscr, 0, text, sn_theme_attr(SN_ROLE_TITLE));
     sn_arp_view_header(text, sizeof(text), COLS);
-    put_line(stdscr, 1, 0, COLS, text, A_NORMAL);
-    (void)mvwhline(stdscr, 2, 0, ACS_HLINE, COLS);
+    put_bar(stdscr, 1, text, sn_theme_attr(SN_ROLE_HEADER));
+    sn_theme_rule(stdscr, 2, 0, COLS);
 
     rows = (size_t)layout->visible_rows;
     for (size_t row = 0U; row < rows && view->first + row < view->host_count; ++row) {
         const struct sn_arp_host *host = view->hosts[view->first + row];
         attr_t attributes = host_attributes(view, host);
 
-        if (view->first + row == view->selected) {
-            attributes |= A_REVERSE;
-        }
         sn_arp_view_host_row(host, view->vendors, text, sizeof(text), COLS);
-        put_line(stdscr, layout->first_row + (int)row, 0, COLS, text, attributes);
+        if (view->first + row == view->selected) {
+            /* A coloured row reverses itself; two colour pairs cannot be combined. */
+            attributes |= (attributes & A_COLOR) != 0U ? A_REVERSE
+                                                       : sn_theme_attr(SN_ROLE_SELECTED);
+            put_bar(stdscr, layout->first_row + (int)row, text, attributes);
+        } else {
+            put_line(stdscr, layout->first_row + (int)row, 0, COLS, text, attributes);
+        }
     }
     if (view->host_count == 0U) {
-        put_line(stdscr, layout->first_row, 0, COLS, "No ARP hosts observed.", A_DIM);
+        put_line(stdscr, layout->first_row, 0, COLS, "No ARP hosts observed.",
+                 sn_theme_attr(SN_ROLE_MUTED));
     }
     if (view->show_stats) {
         size_t count = sn_arp_view_stats(view->analysis, view->totals, stats,
                                          SN_ARP_VIEW_STATS_LINES);
 
-        (void)mvwhline(stdscr, layout->stats_row - 1, 0, ACS_HLINE, COLS);
+        sn_theme_rule(stdscr, layout->stats_row - 1, 0, COLS);
         for (size_t index = 0U; index < count; ++index) {
             put_line(stdscr, layout->stats_row + (int)index, 0, COLS, stats[index], A_NORMAL);
         }
     }
-    put_line(stdscr, LINES - 1, 0, COLS,
-             " j/k move  Enter details  n stats  g/G ends  q quit  (! alert  ~ baseline) ",
-             A_REVERSE);
+    put_bar(stdscr, LINES - 1,
+            " j/k move  Enter details  n stats  g/G ends  q quit  (! alert  ~ baseline) ",
+            sn_theme_attr(SN_ROLE_FOOTER));
     (void)wnoutrefresh(stdscr);
 }
 
@@ -158,10 +170,10 @@ static void draw_panel(WINDOW *panel, struct view *view, const struct sn_arp_vie
     size_t packet_count;
 
     (void)werase(panel);
-    (void)box(panel, 0, 0);
+    sn_theme_box(panel);
     (void)snprintf(text, sizeof(text), "ARP host %u.%u.%u.%u%s", host->ip[0], host->ip[1],
                    host->ip[2], host->ip[3], host->baseline ? " | BASELINE" : "");
-    put_line(panel, row++, 2, width, text, A_BOLD);
+    put_line(panel, row++, 2, width, text, sn_theme_attr(SN_ROLE_HEADING));
 
     budget = last_row - row - 1 - PANEL_MIN_TIMELINE_ROWS;
     if (budget < 0) {
@@ -191,9 +203,10 @@ static void draw_panel(WINDOW *panel, struct view *view, const struct sn_arp_vie
     } else {
         (void)snprintf(text, sizeof(text), "Queries and responses (newest first)");
     }
-    put_line(panel, row++, 2, width, text, A_BOLD);
+    put_line(panel, row++, 2, width, text, sn_theme_attr(SN_ROLE_HEADING));
     if (packet_count == 0U) {
-        put_line(panel, row, 2, width, "No recent packets retained for this host.", A_DIM);
+        put_line(panel, row, 2, width, "No recent packets retained for this host.",
+                 sn_theme_attr(SN_ROLE_MUTED));
     }
     for (size_t index = view->panel_scroll;
          index < packet_count && row <= last_row; ++index) {
@@ -203,7 +216,8 @@ static void draw_panel(WINDOW *panel, struct view *view, const struct sn_arp_vie
     (void)sn_arp_alerts_text(host->alerts, text, sizeof(text));
     (void)mvwprintw(panel, LINES - 3, 2, "Alerts: %.*s", width > 9 ? width - 8 : 1,
                     text[0] != '\0' ? text : "none");
-    put_line(panel, LINES - 2, 2, width, "PgUp/PgDn scroll  j/k host  n stats", A_DIM);
+    put_line(panel, LINES - 2, 2, width, "PgUp/PgDn scroll  j/k host  n stats",
+             sn_theme_attr(SN_ROLE_MUTED));
 }
 
 static void redraw(struct view *view, WINDOW *panel)
@@ -303,6 +317,7 @@ static void run_panel(struct view *view)
         return;
     }
     view->panel_scroll = 0U;
+    sn_theme_background(panel);
     redraw(view, panel);
     for (;;) {
         bool background_changed = false;
@@ -407,16 +422,8 @@ static int run_view(const struct sn_arp_analysis *analysis, const struct sn_arp_
     (void)set_escdelay(100);
     (void)wtimeout(stdscr, poll_callback != NULL ? LIVE_INPUT_TIMEOUT_MS : -1);
     (void)curs_set(0);
-    if (has_colors() && start_color() != ERR) {
-        (void)use_default_colors();
-        short alert_color = COLORS >= 256 ? 131 : COLOR_RED;
-
-        (void)init_pair(COLOR_ALERT, alert_color, -1);
-        (void)init_pair(COLOR_BASELINE, COLOR_YELLOW, -1);
-        (void)init_pair(COLOR_LOCAL, COLOR_GREEN, -1);
-        (void)init_pair(COLOR_SCANNER, COLOR_CYAN, -1);
-        view.colors = true;
-    }
+    view.colors = sn_theme_start();
+    sn_theme_background(stdscr);
     for (;;) {
         struct sn_arp_view_layout layout = sn_arp_view_layout(LINES, COLS, view.show_stats);
         size_t page = layout.visible_rows > 1 ? (size_t)layout.visible_rows - 1U : 1U;

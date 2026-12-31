@@ -293,7 +293,15 @@ bool sn_config_load_file(const char *path,
         {
             char *key = trim(text);
             char *value = trim(equals + 1);
-            if (strcmp(key, "startup_delay_ms") == 0 && !startup_delay_seen) {
+            if (strcmp(key, "theme") == 0 && config->theme[0] == '\0') {
+                if (value[0] == '\0' || strlen(value) >= sizeof(config->theme)) {
+                    fclose(stream);
+                    set_error(error_buffer, error_buffer_size,
+                              "theme must be a theme name", line_number);
+                    return false;
+                }
+                (void)snprintf(config->theme, sizeof(config->theme), "%s", value);
+            } else if (strcmp(key, "startup_delay_ms") == 0 && !startup_delay_seen) {
                 char *end = NULL;
                 unsigned long delay = strtoul(value, &end, 10);
 

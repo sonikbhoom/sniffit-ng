@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "sniffit_ng/ui_startup.h"
+#include "sniffit_ng/theme.h"
 
 #include <ctype.h>
 #include <curses.h>
@@ -54,9 +55,9 @@ static void display_startup(const struct sn_ui_startup_options *options, bool co
     }
     program[index] = '\0';
     (void)erase();
-    (void)attron(A_BOLD);
+    (void)attrset(sn_theme_attr(SN_ROLE_TITLE));
     (void)mvprintw(0, 0, "%s startup", program);
-    (void)attroff(A_BOLD);
+    (void)attrset(A_NORMAL);
     (void)mvaddnstr(1, 0, "Inspect only authorized traffic.", COLS > 0 ? COLS - 1 : 0);
     for (index = 0U; index < sizeof(items) / sizeof(items[0]); ++index) {
         int row = (int)index + 3;
@@ -66,12 +67,11 @@ static void display_startup(const struct sn_ui_startup_options *options, bool co
         }
         (void)mvprintw(row, 0, "-> %-22s: ", items[index].name);
         if (colors) {
-            (void)attron(COLOR_PAIR(items[index].enabled ? 1 : 2));
+            (void)attrset(sn_theme_attr(items[index].enabled ? SN_ROLE_ENABLED :
+                                                               SN_ROLE_DISABLED));
         }
         (void)addstr(items[index].enabled ? "enabled " : "disabled");
-        if (colors) {
-            (void)attroff(COLOR_PAIR(items[index].enabled ? 1 : 2));
-        }
+        (void)attrset(A_NORMAL);
         if (items[index].enabled && COLS > 37) {
             (void)addnstr("  ", 2);
             (void)addnstr(items[index].warning, COLS - 37);
@@ -111,12 +111,8 @@ enum sn_ui_startup_result sn_ui_startup_show(const struct sn_ui_startup_options 
     }
     (void)keypad(stdscr, TRUE);
     (void)curs_set(0);
-    if (has_colors() && start_color() != ERR) {
-        (void)use_default_colors();
-        (void)init_pair(1, COLORS >= 256 ? 65 : COLOR_GREEN, -1);
-        (void)init_pair(2, COLORS >= 256 ? 131 : COLOR_RED, -1);
-        colors = true;
-    }
+    colors = sn_theme_start();
+    sn_theme_background(stdscr);
     display_startup(options, colors, spinner_frames[spinner_frame]);
     for (;;) {
         struct timespec now;
