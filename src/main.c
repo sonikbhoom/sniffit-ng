@@ -155,6 +155,17 @@ static void print_usage(FILE *stream, const char *program)
     fprintf(stream, "       %s --help | --version\n", program);
 }
 
+static bool drop_privileges_for_offline(void)
+{
+    char message[256] = {0};
+    bool dropped = sn_drop_privileges_for_offline(message, sizeof(message));
+
+    if (message[0] != '\0') {
+        fprintf(stderr, "sniffit-ng: %s\n", message);
+    }
+    return dropped;
+}
+
 static int inspect_pcap(const char *path)
 {
     char error[256] = {0};
@@ -166,6 +177,10 @@ static int inspect_pcap(const char *path)
 
     if (capture == NULL) {
         fprintf(stderr, "sniffit-ng: %s\n", error);
+        return 1;
+    }
+    if (!drop_privileges_for_offline()) {
+        sn_capture_close(capture);
         return 1;
     }
     puts("Address attribution: IPv4 source is an unauthenticated packet claim; "
@@ -377,6 +392,11 @@ static int replay_pcap(const char *path,
     capture = sn_capture_open_offline(path, error, sizeof(error));
     if (capture == NULL) {
         fprintf(stderr, "sniffit-ng: %s\n", error);
+        return 1;
+    }
+    /* The file is already open, so a root-only capture stays readable. */
+    if (!drop_privileges_for_offline()) {
+        sn_capture_close(capture);
         return 1;
     }
 
@@ -708,24 +728,19 @@ static int run_live_capture(const char *device,
     (void)scan_db_finish(scan_db, scan);
     if (!sn_pcap_writer_close(pcap_writer)) {
         fprintf(stderr, "sniffit-ng: failed closing pcap recording\n");
-        (void)sn_priority_log_close(priority_log);
-        (void)sn_payload_log_close(payload_log);
-        return 1;
+        ui_result = 1;
     }
     if (!sn_priority_log_close(priority_log)) {
         fprintf(stderr, "sniffit-ng: failed closing priority log\n");
-        (void)sn_detection_log_close(detection_log);
-        (void)sn_payload_log_close(payload_log);
-        return 1;
+        ui_result = 1;
     }
     if (!sn_detection_log_close(detection_log)) {
         fprintf(stderr, "sniffit-ng: failed closing CVE detection log\n");
-        (void)sn_payload_log_close(payload_log);
-        return 1;
+        ui_result = 1;
     }
     if (!sn_payload_log_close(payload_log)) {
         fprintf(stderr, "sniffit-ng: failed closing payload log\n");
-        return 1;
+        ui_result = 1;
     }
     return live.error[0] == '\0' ? ui_result : 1;
 }

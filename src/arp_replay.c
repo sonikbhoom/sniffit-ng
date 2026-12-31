@@ -1,4 +1,5 @@
 #include "sniffit_ng/arp_replay.h"
+#include "sniffit_ng/privilege.h"
 
 #include <errno.h>
 #include <poll.h>
@@ -214,8 +215,14 @@ bool sn_arp_replay_file(const char *path, const struct sn_arp_config *config,
     if (capture == NULL) {
         return false;
     }
-    success = sn_arp_capture_process(capture, config, stats, NULL,
-                                     error_buffer, error_capacity);
+    success = sn_drop_privileges_for_offline(error_buffer, error_capacity);
+    if (success) {
+        if (error_buffer != NULL && error_capacity > 0U && error_buffer[0] != '\0') {
+            fprintf(stderr, "arpwatch-ng-tui: %s\n", error_buffer);
+        }
+        success = sn_arp_capture_process(capture, config, stats, NULL,
+                                         error_buffer, error_capacity);
+    }
     sn_capture_close(capture);
     return success;
 }

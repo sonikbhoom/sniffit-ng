@@ -1,0 +1,4 @@
+* Thu Dec 31 2026 Sonik Bhoom - 0.2.6-1
+- Build with exploit mitigations.
+- Log SLL and IPv6 payloads.
+- Drop sudo privileges before parsing capture files.
