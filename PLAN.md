@@ -169,6 +169,21 @@ The user has explicitly authorized development and testing of live capture again
 - ICMP detail MVP: Enter now shows ICMP Echo request/reply type, identifier, sequence, and sanitized payload text when the config-backed inspection acknowledgment is active. Samples are limited to 256 bytes each and cleared when inspection is disabled.
 - Published Git milestone: public repository `sonikbhoom/sniffit-ng`, branch `main`; local work is pushed. The repository currently has no license, by user choice.
 
+## Hardening Checkpoint: 2026-12-31
+
+Done in 0.2.6.1: build mitigations, SLL and IPv6 payload logging, `sudo` privilege drop for offline parsing, a pipeline fuzzer, group-restricted RPM capture permissions, warnings on all targets and `SECURITY.md`.
+
+`scripts/test-package-matrix.sh` did not pass input to its containers, so it reported success without running anything until this date. Treat earlier results from the script as unverified. With the fix, Debian 12 and Fedora latest install checks passed.
+
+Open:
+
+- Connect the ARP, CDP, Geneve, IP-in-IP, IS-IS, LACP, LLDP, MPLS, RSTP, STP and VXLAN decoders to the application, or correct the README's claims.
+- Test the privilege drop under `sudo` and payload logging on a live PPP link.
+- Report or count fragments that payload logging omits.
+- Improve BGP, OSPF and SSH fuzz coverage.
+- Set capture permissions in the DEB, or keep documenting that it does not.
+- Replace the long argument lists in `main.c`, then split `ui.c`.
+
 ## Project TODO Checklist
 
 This is the canonical list of open project work. Add newly agreed TODOs here under the matching category; remove or check off items when they are completed. Detailed decoder notes and constraints follow the checklist.
