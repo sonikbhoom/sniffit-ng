@@ -177,6 +177,7 @@ Done in 0.2.6.1: build mitigations, SLL and IPv6 payload logging, `sudo` privile
 
 Open:
 
+- Give IPv6 flows the general security advisories and include IPv6 in the priority-port log. CVE-2026-142748 detection covers both IP versions.
 - Connect the ARP, CDP, Geneve, IP-in-IP, IS-IS, LACP, LLDP, MPLS, RSTP, STP and VXLAN decoders to the application, or correct the README's claims.
 - Test the privilege drop under `sudo` and payload logging on a live PPP link.
 - Report or count fragments that payload logging omits.

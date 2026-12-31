@@ -4,6 +4,7 @@
 #include "sniffit_ng/packet.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define SN_NEMESIIS_TARGET_CAPACITY 4096U
@@ -31,6 +32,12 @@ struct sn_nemesiis_result {
 };
 
 struct sn_nemesiis_result sn_nemesiis_detect(const struct sn_packet_view *packet);
+
+/* For callers that have already located the TCP payload, whatever the IP version. */
+struct sn_nemesiis_result sn_nemesiis_detect_tcp(uint16_t source_port,
+                                                 uint16_t destination_port,
+                                                 const uint8_t *payload,
+                                                 size_t payload_length);
 
 const char *sn_nemesiis_confidence_name(enum sn_nemesiis_confidence confidence);
 
