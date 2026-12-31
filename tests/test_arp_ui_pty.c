@@ -431,10 +431,12 @@ int main(void)
     screen_after(master_fd, "k", output, sizeof(output), &length);
     assert(strstr(output, "ARP host 192.168.1.9") != NULL);
 
-    /* n toggles statistics while the panel is open; any other key closes the panel. */
+    /* n toggles statistics while the panel is open; only Enter closes the panel. */
     screen_after(master_fd, "n", output, sizeof(output), &length);
     assert(strstr(output, "ARP host 192.168.1.9") != NULL && strstr(output, "Packets: ARP") != NULL);
-    screen_after(master_fd, "x", output, sizeof(output), &length);
+    screen_after(master_fd, "xfFqr ", output, sizeof(output), &length);
+    assert(strstr(output, "ARP host 192.168.1.9") != NULL);
+    screen_after(master_fd, "\n", output, sizeof(output), &length);
     assert(strstr(output, "ARP host") == NULL && strstr(output, "HOST") != NULL);
 
     send_keys(master_fd, "q");

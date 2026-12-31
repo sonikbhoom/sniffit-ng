@@ -513,7 +513,7 @@ void sn_ui_show_details(struct ui_detail_context *context,
             }
             continue;
         }
-        if (sn_ui_detail_should_dismiss(key, ERR, KEY_RESIZE)) {
+        if (sn_ui_detail_should_dismiss(key, KEY_ENTER)) {
             break;
         }
     }
